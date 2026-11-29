@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Home, MapPin, PackageCheck, Sparkles, TrendingUp, X } from 'lucide-react';
+import { Home, MapPin, PackageCheck, Search, Sparkles, TrendingUp, X } from 'lucide-react';
 import {
   CAT_PRICE,
   CHICKEN_PRICE,
@@ -94,8 +94,12 @@ export function ShopModal({
   onClose,
 }: ShopModalProps) {
   const [tab, setTab] = useState<'seeds' | 'sell' | 'upgrades'>(initialTab);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [seedFilter, setSeedFilter] = useState<'all' | 'in_season' | 'trees_care'>('all');
+  const [decorFilter, setDecorFilter] = useState<'all' | 'artisan' | 'tech' | 'defense' | 'decor'>('all');
   const t = UI_TEXT[lang];
   const fx = getFeatureText(lang);
+  const qNorm = searchQuery.trim().toLowerCase();
 
   const sellableItems = (Object.entries(inventory) as [ItemId, number][]).filter(
     ([id, count]) =>
@@ -104,8 +108,79 @@ export function ShopModal({
       Boolean(ITEMS[id]?.sellPrice)
   );
 
-  const seedItems = SHOP_CATALOG.filter((c) => c.tab === 'seeds' && Boolean(ITEMS[c.id]));
-  const decorItems = SHOP_CATALOG.filter((c) => c.tab === 'decor' && Boolean(ITEMS[c.id]));
+  const TREE_CARE_IDS = new Set<ItemId>([
+    'apple_sapling',
+    'olive_sapling',
+    'palm_sapling',
+    'fertilizer',
+    'bio_mulch',
+    'pest_spray',
+  ]);
+  const ARTISAN_IDS = new Set<ItemId>([
+    'cooking_stove',
+    'community_chest',
+    'grain_mill',
+    'juice_press',
+    'beehive',
+    'cheese_press',
+    'butter_churn',
+    'jam_maker',
+    'tea_kettle',
+    'windmill',
+    'wishing_fountain',
+  ]);
+  const TECH_IDS = new Set<ItemId>([
+    'nasa_station',
+    'greenhouse',
+    'rain_tank',
+    'shade_net',
+    'drip_sprinkler',
+    'sprinkler',
+    'sensor',
+    'compost',
+  ]);
+  const DEFENSE_IDS = new Set<ItemId>([
+    'sonic_repeller',
+    'thorn_hedge',
+    'ladybug_house',
+    'owl_box',
+    'fence',
+    'scarecrow',
+  ]);
+
+  const matchesSearch = (id: ItemId): boolean => {
+    if (!qNorm) return true;
+    const lbl = getItemLabel(id, lang);
+    const enName = ITEMS[id]?.name ?? '';
+    return (
+      lbl.name.toLowerCase().includes(qNorm) ||
+      lbl.description.toLowerCase().includes(qNorm) ||
+      enName.toLowerCase().includes(qNorm)
+    );
+  };
+
+  const seedItems = SHOP_CATALOG.filter((c) => {
+    if (c.tab !== 'seeds' || !ITEMS[c.id]) return false;
+    if (!matchesSearch(c.id)) return false;
+    if (seedFilter === 'trees_care') return TREE_CARE_IDS.has(c.id);
+    if (seedFilter === 'in_season') {
+      const cropType = ITEMS[c.id].cropType;
+      return Boolean(cropType && CROPS[cropType]?.favoriteSeasons.includes(season));
+    }
+    return true;
+  });
+
+  const decorItems = SHOP_CATALOG.filter((c) => {
+    if (c.tab !== 'decor' || !ITEMS[c.id]) return false;
+    if (!matchesSearch(c.id)) return false;
+    if (decorFilter === 'artisan') return ARTISAN_IDS.has(c.id);
+    if (decorFilter === 'tech') return TECH_IDS.has(c.id);
+    if (decorFilter === 'defense') return DEFENSE_IDS.has(c.id);
+    if (decorFilter === 'decor') {
+      return !ARTISAN_IDS.has(c.id) && !TECH_IDS.has(c.id) && !DEFENSE_IDS.has(c.id);
+    }
+    return true;
+  });
 
   const toolRows: { tool: ToolType; name: string; level: number; benefit: string }[] = [
     { tool: 'hoe', name: t.hoeName, level: upgrades.hoeLevel, benefit: t.hoeBenefit },
@@ -250,6 +325,10 @@ export function ShopModal({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {merchantDeals.map((deal, idx) => {
                   const lbl = getItemLabel(deal.itemId, lang);
+                  const discountPct =
+                    deal.originalPrice > deal.price
+                      ? Math.round(((deal.originalPrice - deal.price) / deal.originalPrice) * 100)
+                      : 0;
                   return (
                     <div
                       key={`${deal.itemId}-${idx}`}
@@ -261,6 +340,14 @@ export function ShopModal({
                           <div className="text-xs font-bold text-[#2c1e14] truncate">
                             {lbl.name} <span className="font-mono-tabular">x{deal.qty}</span>
                           </div>
+                          {discountPct > 0 && (
+                            <div className="flex items-center gap-1 text-[10px] font-mono-tabular">
+                              <span className="line-through text-[#7c6a8d]">{deal.originalPrice}g</span>
+                              <span className="px-1 rounded bg-[#dcfce7] text-[#15803d] font-bold">
+                                {fx.merchantSaveBadge.replace('{pct}', String(discountPct))}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
                       <button
@@ -276,6 +363,47 @@ export function ShopModal({
                 })}
               </div>
             </div>
+          )}
+
+          {tab === 'seeds' && (
+            <div className="flex flex-wrap items-center gap-2 pb-1">
+              <div className="relative flex-1 min-w-[160px]">
+                <Search className="w-3.5 h-3.5 text-[#7a5a3a] absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={fx.searchPlaceholder}
+                  className="w-full ps-8 pe-2.5 py-1.5 rounded-lg bg-[#fbf2e1] border border-[#c9b086] text-xs text-[#2c1e14] focus:outline-none focus:border-[#3d7a47]"
+                />
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                {(
+                  [
+                    ['all', fx.filterAll],
+                    ['in_season', fx.filterInSeason],
+                    ['trees_care', fx.filterTreesCare],
+                  ] as const
+                ).map(([fId, fLabel]) => (
+                  <button
+                    key={fId}
+                    type="button"
+                    onClick={() => setSeedFilter(fId)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                      seedFilter === fId
+                        ? 'bg-[#3d7a47] text-white'
+                        : 'bg-[#e5d2af] text-[#4a3322] hover:bg-[#dbc39a]'
+                    }`}
+                  >
+                    {fLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === 'seeds' && seedItems.length === 0 && (
+            <div className="text-center py-6 text-xs text-[#694d36]">{fx.noFilterResults}</div>
           )}
 
           {tab === 'seeds' &&
@@ -659,6 +787,45 @@ export function ShopModal({
               <div className="text-xs font-semibold text-[#5c4028] uppercase tracking-wider pt-2">
                 {t.defensesDecor}
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[150px]">
+                  <Search className="w-3.5 h-3.5 text-[#7a5a3a] absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={fx.searchPlaceholder}
+                    className="w-full ps-8 pe-2.5 py-1.5 rounded-lg bg-[#fbf2e1] border border-[#c9b086] text-xs text-[#2c1e14] focus:outline-none focus:border-[#3d7a47]"
+                  />
+                </div>
+                <div className="flex items-center gap-1 flex-wrap">
+                  {(
+                    [
+                      ['all', fx.filterAll],
+                      ['artisan', fx.filterArtisan],
+                      ['tech', fx.filterTech],
+                      ['defense', fx.filterDefense],
+                      ['decor', fx.filterDecor],
+                    ] as const
+                  ).map(([fId, fLabel]) => (
+                    <button
+                      key={fId}
+                      type="button"
+                      onClick={() => setDecorFilter(fId)}
+                      className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                        decorFilter === fId
+                          ? 'bg-[#3d7a47] text-white'
+                          : 'bg-[#e5d2af] text-[#4a3322] hover:bg-[#dbc39a]'
+                      }`}
+                    >
+                      {fLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {decorItems.length === 0 && (
+                <div className="text-center py-6 text-xs text-[#694d36]">{fx.noFilterResults}</div>
+              )}
               {decorItems.map(({ id }) => {
                 const def = ITEMS[id];
                 if (!def) return null;

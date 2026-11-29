@@ -1380,6 +1380,16 @@ export function formatFeedbackMessage(res: ActionFeedback, lang: Language): stri
       return 'اصطدت لؤلؤة واحة الكريستال (+60g)!';
     case 'Opened Homestead Kitchen!':
       return 'تم فتح مطبخ المزرعة!';
+    case 'Opened Community Barn Chest!':
+      return 'تم فتح صندوق الحظيرة المشترك!';
+    case 'Milled 1 Fresh Farmhouse Bread!':
+      return 'تم طحن وخبز 1 رغيف مزرعة طازج!';
+    case 'Need 1 Wheat or Corn to mill Bread':
+      return 'يلزم 1 قمح أو ذرة لطحن الخبز';
+    case 'Pressed 1 Refreshing Fruit Juice!':
+      return 'تم عصر 1 عصير فواكه منعش!';
+    case 'Need 1 Apple, Date, or Strawberry to press Juice':
+      return 'يلزم 1 تفاح أو تمر أو فراولة للعصر';
     case 'Cured crop pests with Neem Spray!':
       return 'تم علاج المحصول من الآفات ببخاخ النيم!';
     case 'Use Neem Spray on pest-infested crops':
@@ -1483,9 +1493,14 @@ export function getRealmLabel(
 }
 
 export function getNearPromptLabel(
-  action: 'sleep' | 'shop' | 'well' | 'bin' | 'portal' | 'elder' | 'strange_zone' | 'chest',
+  action: 'sleep' | 'shop' | 'well' | 'bin' | 'portal' | 'elder' | 'strange_zone' | 'chest' | 'merchant',
   lang: Language
 ): string {
+  if (action === 'merchant') {
+    return lang === 'ar'
+      ? 'اضغط E أو انقر لعروض التاجر المتجول'
+      : 'Press E or Tap for Traveling Merchant Deals';
+  }
   if (action === 'chest') {
     return lang === 'ar'
       ? 'اضغط E أو انقر لفتح صندوق الكنز اليومي'
@@ -2309,6 +2324,17 @@ export function getFeatureText(lang: Language) {
       landSouthDesc: 'يفتح +24 مربعاً إضافياً للبساتين جنوب المزرعة.',
       landUnlockedBadge: 'تم الفتح ✓',
       unlockLandBtn: 'فتح التوسعة',
+      searchPlaceholder: 'ابحث بالاسم...',
+      filterAll: 'الكل',
+      filterInSeason: 'في موسمه',
+      filterTreesCare: 'أشجار وعناية',
+      filterReadyCraft: 'جاهز للتصنيع ✓',
+      filterArtisan: 'إنتاج وحرف',
+      filterTech: 'تقنية وري',
+      filterDefense: 'حماية',
+      filterDecor: 'زينة ومرافق',
+      noFilterResults: 'لا توجد عناصر مطابقة للبحث.',
+      merchantSaveBadge: 'خصم {pct}%',
     };
   }
   return {
@@ -2384,6 +2410,17 @@ export function getFeatureText(lang: Language) {
     landSouthDesc: 'Unlocks +24 extra fertile planting tiles south of the homestead.',
     landUnlockedBadge: 'Unlocked ✓',
     unlockLandBtn: 'Expand Parcel',
+    searchPlaceholder: 'Search items...',
+    filterAll: 'All',
+    filterInSeason: 'In Season',
+    filterTreesCare: 'Trees & Care',
+    filterReadyCraft: 'Ready to Craft ✓',
+    filterArtisan: 'Artisan',
+    filterTech: 'Smart Tech',
+    filterDefense: 'Defense',
+    filterDecor: 'Decor & Utility',
+    noFilterResults: 'No items match your filter.',
+    merchantSaveBadge: '-{pct}%',
   };
 }
 
@@ -2467,6 +2504,12 @@ export function getPhoneText(lang: Language) {
       shortcutAudioOn: 'كتم الصوت',
       shortcutAudioOff: 'تشغيل الصوت',
       staminaBatteryLabel: 'الطاقة',
+      radarTitle: 'رادار المزرعة اليومي',
+      radarRipe: '{n} محصول جاهز للحصاد',
+      radarNeedsWater: '{n} تربة تحتاج ريّاً',
+      radarMerchantInTown: 'التاجر المتجول وصل بعروض اليوم!',
+      radarOrderReady: 'طلب القرية جاهز للتسليم (+ذهب)',
+      radarAllGood: 'المزرعة منتعشة! استمتع بالاستكشاف والصيد.',
     };
   }
 
@@ -2548,6 +2591,12 @@ export function getPhoneText(lang: Language) {
     shortcutAudioOn: 'Mute Audio',
     shortcutAudioOff: 'Unmute Audio',
     staminaBatteryLabel: 'Energy',
+    radarTitle: 'Daily Farm Radar',
+    radarRipe: '{n} ripe to harvest',
+    radarNeedsWater: '{n} plots need water',
+    radarMerchantInTown: 'Traveling Merchant is in town with deals!',
+    radarOrderReady: 'Daily Village Order ready to deliver!',
+    radarAllGood: 'Homestead is thriving! Enjoy exploring & fishing.',
   };
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FlameKindling, X } from 'lucide-react';
+import { FlameKindling, Search, X } from 'lucide-react';
 import { COOKING_RECIPES, CRAFT_RECIPES, ITEMS } from '../game/constants';
 import { getBuffLabel, getFeatureText, getItemLabel, getRecipeLabel, UI_TEXT, type Language } from '../game/i18n';
 import type { CookedDishId, ItemId, PlaceableType } from '../game/types';
@@ -32,6 +32,8 @@ export function CraftModal({
 }: CraftModalProps) {
   const [tab, setTab] = useState<'craft' | 'satchel' | 'kitchen'>(initialTab);
   const [selectedForSlot, setSelectedForSlot] = useState<ItemId | null>(null);
+  const [craftSearch, setCraftSearch] = useState('');
+  const [craftFilter, setCraftFilter] = useState<'all' | 'ready' | 'artisan' | 'tech' | 'defense'>('all');
   const t = UI_TEXT[lang];
   const fx = getFeatureText(lang);
 
@@ -105,8 +107,29 @@ export function CraftModal({
         </div>
 
         <div className="flex-1 overflow-y-auto modal-scroll p-4 sm:p-5 space-y-3">
-          {tab === 'craft' &&
-            CRAFT_RECIPES.map((recipe) => {
+          {tab === 'craft' && (() => {
+            const ARTISAN_CRAFT_IDS = new Set([
+              'cheese_press',
+              'jam_maker',
+              'butter_churn',
+              'tea_kettle',
+              'cooking_stove',
+              'grain_mill',
+              'juice_press',
+              'community_chest',
+            ]);
+            const DEFENSE_CRAFT_IDS = new Set([
+              'fence',
+              'scarecrow',
+              'owl_box',
+              'ladybug_house',
+              'pest_spray',
+              'thorn_hedge',
+              'sonic_repeller',
+            ]);
+            const qNorm = craftSearch.trim().toLowerCase();
+
+            const computed = CRAFT_RECIPES.map((recipe) => {
               let canCraft = true;
               const reqParts: string[] = [];
               for (const [k, qty] of Object.entries(recipe.ingredients)) {
@@ -120,41 +143,98 @@ export function CraftModal({
                   reqParts.push(`${qty} ${getItemLabel(k as ItemId, lang).name}`);
                 }
               }
-
               const { name: recipeName, description: recipeDesc } = getRecipeLabel(
                 recipe.id,
                 recipe.name,
                 recipe.description,
                 lang
               );
+              return { recipe, canCraft, reqParts, recipeName, recipeDesc };
+            }).filter(({ recipe, canCraft, recipeName, recipeDesc }) => {
+              if (qNorm) {
+                const hay = `${recipeName} ${recipeDesc} ${recipe.name}`.toLowerCase();
+                if (!hay.includes(qNorm)) return false;
+              }
+              if (craftFilter === 'ready') return canCraft;
+              if (craftFilter === 'artisan') return ARTISAN_CRAFT_IDS.has(recipe.id);
+              if (craftFilter === 'defense') return DEFENSE_CRAFT_IDS.has(recipe.id);
+              if (craftFilter === 'tech') {
+                return !ARTISAN_CRAFT_IDS.has(recipe.id) && !DEFENSE_CRAFT_IDS.has(recipe.id);
+              }
+              return true;
+            });
 
-              return (
-                <div
-                  key={recipe.id}
-                  className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 p-3 rounded-lg bg-[#fbf2e1] border border-[#d6be96]"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <ItemIcon id={recipe.id} className="w-9 h-9 shrink-0" />
-                    <div>
-                      <div className="font-semibold text-sm text-[#2c1e14]">{recipeName}</div>
-                      <div className="text-xs text-[#694d36]">{recipeDesc}</div>
-                      <div className="text-xs font-mono-tabular text-[#5c4028] mt-0.5">
-                        {t.requires}: {reqParts.join(' · ')}
-                      </div>
-                    </div>
+            return (
+              <>
+                <div className="flex flex-wrap items-center gap-2 pb-1">
+                  <div className="relative flex-1 min-w-[160px]">
+                    <Search className="w-3.5 h-3.5 text-[#7a5a3a] absolute top-1/2 -translate-y-1/2 start-2.5 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={craftSearch}
+                      onChange={(e) => setCraftSearch(e.target.value)}
+                      placeholder={fx.searchPlaceholder}
+                      className="w-full ps-8 pe-2.5 py-1.5 rounded-lg bg-[#fbf2e1] border border-[#c9b086] text-xs text-[#2c1e14] focus:outline-none focus:border-[#3d7a47]"
+                    />
                   </div>
-                  <button
-                    type="button"
-                    disabled={!canCraft}
-                    aria-label={lang === 'ar' ? `تصنيع ${recipeName}` : `Craft ${recipe.name}`}
-                    onClick={() => onCraft(recipe.id)}
-                    className="wood-button-primary px-4 py-1.5 rounded text-xs font-semibold disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {t.craftBtn}
-                  </button>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {(
+                      [
+                        ['all', fx.filterAll],
+                        ['ready', fx.filterReadyCraft],
+                        ['artisan', fx.filterArtisan],
+                        ['defense', fx.filterDefense],
+                        ['tech', fx.filterTech],
+                      ] as const
+                    ).map(([fId, fLabel]) => (
+                      <button
+                        key={fId}
+                        type="button"
+                        onClick={() => setCraftFilter(fId)}
+                        className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                          craftFilter === fId
+                            ? 'bg-[#3d7a47] text-white'
+                            : 'bg-[#e5d2af] text-[#4a3322] hover:bg-[#dbc39a]'
+                        }`}
+                      >
+                        {fLabel}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              );
-            })}
+                {computed.length === 0 ? (
+                  <div className="text-center py-6 text-xs text-[#694d36]">{fx.noFilterResults}</div>
+                ) : (
+                  computed.map(({ recipe, canCraft, reqParts, recipeName, recipeDesc }) => (
+                    <div
+                      key={recipe.id}
+                      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 p-3 rounded-lg bg-[#fbf2e1] border border-[#d6be96]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <ItemIcon id={recipe.id} className="w-9 h-9 shrink-0" />
+                        <div>
+                          <div className="font-semibold text-sm text-[#2c1e14]">{recipeName}</div>
+                          <div className="text-xs text-[#694d36]">{recipeDesc}</div>
+                          <div className="text-xs font-mono-tabular text-[#5c4028] mt-0.5">
+                            {t.requires}: {reqParts.join(' · ')}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canCraft}
+                        aria-label={lang === 'ar' ? `تصنيع ${recipeName}` : `Craft ${recipe.name}`}
+                        onClick={() => onCraft(recipe.id)}
+                        className="wood-button-primary px-4 py-1.5 rounded text-xs font-semibold disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {t.craftBtn}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </>
+            );
+          })()}
 
           {tab === 'kitchen' && (
             <div className="space-y-3">

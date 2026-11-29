@@ -817,7 +817,10 @@ export class EcoGrowScene3D {
         let propSig = '';
         if (tile.structure) {
           propSig = `s:${tile.structure.type}:${tile.structure.hp}`;
-          if (tile.structure.type === 'lantern' && lanternCount < this.lanternLights.length) {
+          if (
+            (tile.structure.type === 'lantern' || tile.structure.type === 'festive_lantern') &&
+            lanternCount < this.lanternLights.length
+          ) {
             this.lanternSpotsX[lanternCount] = x + 0.5;
             this.lanternSpotsZ[lanternCount] = y + 0.5;
             lanternCount++;
@@ -844,7 +847,9 @@ export class EcoGrowScene3D {
                 tile.structure.type === 'windmill' ||
                 tile.structure.type === 'sprinkler' ||
                 tile.structure.type === 'drip_sprinkler' ||
-                tile.structure.type === 'nasa_station'
+                tile.structure.type === 'nasa_station' ||
+                tile.structure.type === 'grain_mill' ||
+                tile.structure.type === 'sonic_repeller'
               ) {
                 animType = tile.structure.type;
                 animChanged = true;
@@ -1298,9 +1303,14 @@ export class EcoGrowScene3D {
       if (st.type === 'windmill') {
         const hub = st.group.getObjectByName('windmill_hub');
         if (hub) hub.rotation.z = elapsedSec * 1.35;
-      } else if (st.type === 'sprinkler' || st.type === 'drip_sprinkler') {
+      } else if (
+        st.type === 'sprinkler' ||
+        st.type === 'drip_sprinkler' ||
+        st.type === 'grain_mill' ||
+        st.type === 'sonic_repeller'
+      ) {
         const head = st.group.getObjectByName('spin_head');
-        if (head) head.rotation.y = elapsedSec * 2.4;
+        if (head) head.rotation.y = elapsedSec * (st.type === 'sonic_repeller' ? 3.4 : 2.1);
       } else if (st.type === 'nasa_station') {
         const dish = st.group.getObjectByName('spin_head');
         if (dish) dish.rotation.z = Math.sin(elapsedSec * 0.8) * 0.35;

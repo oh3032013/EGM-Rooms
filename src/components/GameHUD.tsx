@@ -61,7 +61,7 @@ export interface HudSnapshot {
   hotbar: (ItemId | null)[];
   selectedHotbarIndex: number;
   inventory: Partial<Record<ItemId, number>>;
-  nearPrompt: { action: 'sleep' | 'shop' | 'well' | 'bin' | 'portal' | 'elder' | 'strange_zone' | 'chest'; label: string } | null;
+  nearPrompt: { action: 'sleep' | 'shop' | 'well' | 'bin' | 'portal' | 'elder' | 'strange_zone' | 'chest' | 'merchant'; label: string } | null;
   lowStamina: boolean;
   nightWarning: boolean;
   swiftActive?: boolean;

@@ -5,6 +5,7 @@ import type {
   ExpansionZoneId,
   FarmChicken,
   FarmerStyle,
+  FireflyEntity,
   FutureDispatch,
   GameWorldState,
   ItemId,
@@ -306,6 +307,7 @@ export type ServerToClientMessage =
       sheep: LivestockEntity[];
       dog: LivestockEntity | null;
       cat?: LivestockEntity | null;
+      fireflies?: FireflyEntity[];
       butterflies?: ButterflyEntity[];
       realmCreatures?: RealmCreatureEntity[];
     }

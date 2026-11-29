@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import { AlmanacModal } from './components/AlmanacModal';
+import { CommunityChestModal } from './components/CommunityChestModal';
 import { CoopHubModal } from './components/CoopHubModal';
 import { CraftModal } from './components/CraftModal';
 import { EcoPhoneModal, type PhoneAppId } from './components/EcoPhoneModal';
@@ -80,16 +81,19 @@ import {
   SHIPPING_BIN_POS,
   SHOP_STALL_POS,
   TILE_SIZE,
+  TRAVELING_MERCHANT_POS,
   WELL_POS,
 } from './game/constants';
 import {
   BADGE_TEXT,
   formatFeedbackMessage,
   formatMorningSummaryText,
+  getFeatureText,
   getFestivalLabel,
   getInitialLanguage,
   getItemLabel,
   getLanguageSwitchMessage,
+  getNearPromptLabel,
   getRealmLabel,
   getRelicLabel,
   saveLanguagePreference,
@@ -111,6 +115,7 @@ import {
   type CoopEmote,
   type FxPayload,
   type GameMode,
+  type MapPingEvent,
   type RemotePlayerState,
   type RoomSummary,
   type ServerToClientMessage,
@@ -126,7 +131,9 @@ import {
   buyFarmChicken,
   buyFluffySheep,
   buyGuardDog,
+  buyMerchantDeal,
   buyShopItem,
+  catchNearbyButterfly,
   catchNearbyFirefly,
   claimMissionReward,
   computeEcoScore,
@@ -134,6 +141,7 @@ import {
   cookRecipe,
   craftItem,
   createInitialFarmState,
+  depositToSharedChest,
   eatBestFood,
   eatCrop,
   ensureHomesteadPortal,
@@ -159,6 +167,7 @@ import {
   isNearShippingBin,
   isNearShopStall,
   isNearStrangeZone,
+  isNearTravelingMerchant,
   isNearVillageElder,
   isNearWell,
   isSwiftBuffActive,
@@ -172,23 +181,29 @@ import {
   sellCropItem,
   spawnNightWildlife,
   spinLuckyWheel,
+  stepButterflies,
   stepChickens,
   stepFireflies,
   stepLivestockAndDog,
   stepRealmCreatures,
   stepWildlife,
+  syncDayButterflies,
   syncNightFireflies,
   travelToRealm,
   triggerMiddayDrought,
   triggerMiddayHeatwave,
+  unlockLandExpansion,
   unlockRealm,
+  upgradeFarmhouse,
   upgradeTool,
+  withdrawFromSharedChest,
   type ActionFeedback,
 } from './game/rules';
 import { REALM_STORIES, resolveStoryLang } from './game/story';
 import type {
   CookedDishId,
   DaySummary,
+  ExpansionZoneId,
   FarmerStyle,
   FloatingText,
   FutureDispatch,
@@ -229,6 +244,8 @@ function buildHudSnapshot(world: GameWorldState): HudSnapshot {
     nearPrompt = { action: 'sleep', label: '[E] Rest in Farmhouse (Next Day)' };
   } else if (isNearShopStall(world)) {
     nearPrompt = { action: 'shop', label: '[E] Open Village Market Stall' };
+  } else if (isNearTravelingMerchant(world)) {
+    nearPrompt = { action: 'merchant', label: '[E] Browse Traveling Merchant' };
   } else if (isNearWell(world)) {
     nearPrompt = { action: 'well', label: '[E] Refill Watering Can' };
   } else if (isNearShippingBin(world)) {
@@ -513,6 +530,12 @@ function loadSavedWorld(): GameWorldState | null {
       ecoDividendsEarned: parsed.stats?.ecoDividendsEarned ?? 0,
       coopTradesCompleted: parsed.stats?.coopTradesCompleted ?? 0,
       coopChallengesCompleted: parsed.stats?.coopChallengesCompleted ?? 0,
+      giantCropsHarvested: parsed.stats?.giantCropsHarvested ?? 0,
+      bossesRepelled: parsed.stats?.bossesRepelled ?? 0,
+      butterfliesCaught: parsed.stats?.butterfliesCaught ?? 0,
+      breadMade: parsed.stats?.breadMade ?? 0,
+      juiceMade: parsed.stats?.juiceMade ?? 0,
+      merchantBuys: parsed.stats?.merchantBuys ?? 0,
     };
     parsed.doubleXpUntilMinutes =
       typeof parsed.doubleXpUntilMinutes === 'number' && Number.isFinite(parsed.doubleXpUntilMinutes)
@@ -585,6 +608,26 @@ function loadSavedWorld(): GameWorldState | null {
     };
     parsed.playerStyle = normalizeFarmerStyle(parsed.playerStyle ?? loadSavedFarmerStyle());
     parsed.fireflies = Array.isArray(parsed.fireflies) ? parsed.fireflies.slice(0, 12) : [];
+    parsed.butterflies = Array.isArray(parsed.butterflies) ? parsed.butterflies.slice(0, 8) : [];
+    parsed.houseLevel = parsed.houseLevel === 2 || parsed.houseLevel === 3 ? parsed.houseLevel : 1;
+    parsed.unlockedExpansions = Array.isArray(parsed.unlockedExpansions)
+      ? parsed.unlockedExpansions.filter((z): z is ExpansionZoneId => z === 'east' || z === 'south')
+      : [];
+    const cleanChest: Partial<Record<ItemId, number>> = {};
+    if (parsed.sharedChest && typeof parsed.sharedChest === 'object') {
+      for (const [k, v] of Object.entries(parsed.sharedChest)) {
+        const def = ITEMS[k as ItemId];
+        if (def && def.category !== 'tool' && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          cleanChest[k as ItemId] = Math.floor(v);
+        }
+      }
+    }
+    parsed.sharedChest = cleanChest;
+    parsed.merchantDeals = Array.isArray(parsed.merchantDeals)
+      ? parsed.merchantDeals.filter(
+          (d) => d && typeof d === 'object' && ITEMS[d.itemId as ItemId] && typeof d.price === 'number'
+        )
+      : [];
     if (
       parsed.mysteryChest &&
       (typeof parsed.mysteryChest !== 'object' ||
@@ -617,7 +660,7 @@ export default function App() {
 
   const [phase, setPhase] = useState<GamePhase>(autostart && !initialInviteCode ? 'playing' : 'title');
   const [hasSavedFarm, setHasSavedFarm] = useState<boolean>(() => Boolean(loadSavedWorld()));
-  const [activeModal, setActiveModal] = useState<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub' | 'phone'>('none');
+  const [activeModal, setActiveModal] = useState<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub' | 'phone' | 'chest'>('none');
   const [phoneInitialApp, setPhoneInitialApp] = useState<PhoneAppId>('home');
   const [scrapbookPhotos, setScrapbookPhotos] = useState<ScrapbookPhoto[]>(() => loadScrapbookPhotos());
   const [villagerCalls, setVillagerCalls] = useState<VillagerCallEntry[]>([]);
@@ -718,7 +761,7 @@ export default function App() {
   const [versionCooldownSec, setVersionCooldownSec] = useState<number>(0);
 
   const phaseRef = useRef<GamePhase>(phase);
-  const modalRef = useRef<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub' | 'phone'>(activeModal);
+  const modalRef = useRef<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub' | 'phone' | 'chest'>(activeModal);
   const farmerStyleRef = useRef<FarmerStyle>(farmerStyle);
   farmerStyleRef.current = farmerStyle;
   const dashActiveUntilRef = useRef<number>(0);
@@ -731,6 +774,9 @@ export default function App() {
   });
   const lastFireflySyncAtRef = useRef<number>(0);
   const lastFireflyCatchSentAtRef = useRef<number>(0);
+  const lastButterflySyncAtRef = useRef<number>(0);
+  const lastButterflyCatchSentAtRef = useRef<number>(0);
+  const mapPingsRef = useRef<MapPingEvent[]>([]);
   const futureOpenRef = useRef<boolean>(false);
   const langRef = useRef<Language>(lang);
   const blindModeRef = useRef<boolean>(blindMode);
@@ -1477,6 +1523,11 @@ export default function App() {
             setActiveModal('craft');
             return;
           }
+          if (fx.actorId === getOrCreateClientId() && fx.actionMessage === 'Opened Community Barn Chest!') {
+            audioEngine.playSfx('click');
+            setActiveModal('chest');
+            return;
+          }
           const isBrew = Boolean(
             fx.actionMessage && (fx.actionMessage.includes('Butter') || fx.actionMessage.includes('Tea'))
           );
@@ -1561,6 +1612,7 @@ export default function App() {
       remoteTargetPlayersRef.current = [];
       localPlayerMetaRef.current = undefined;
       activeEmotesRef.current = {};
+      mapPingsRef.current = [];
       setRoomHud(null);
       setCoopChallenge(null);
       setTradeOffers([]);
@@ -1900,6 +1952,12 @@ export default function App() {
           world.sheep = msg.sheep;
           world.dog = msg.dog;
           world.cat = msg.cat ?? null;
+          if (msg.fireflies) {
+            world.fireflies = msg.fireflies;
+          }
+          if (msg.butterflies) {
+            world.butterflies = msg.butterflies;
+          }
           if (msg.realmCreatures) {
             world.realmCreatures = msg.realmCreatures;
           }
@@ -1916,6 +1974,18 @@ export default function App() {
             msg.players.filter((p) => p.id !== myId),
             false
           );
+          return;
+        }
+
+        if (msg.type === 'coop:ping') {
+          const nowPing = Date.now();
+          mapPingsRef.current = [
+            ...mapPingsRef.current.filter((p) => p.expiresAtMs > nowPing).slice(-7),
+            msg.ping,
+          ];
+          if (msg.ping.actorId !== getOrCreateClientId()) {
+            audioEngine.playSfx('click');
+          }
           return;
         }
 
@@ -2844,7 +2914,7 @@ export default function App() {
       triggerSleep();
       return;
     }
-    if (isNearShopStall(world)) {
+    if (isNearShopStall(world) || isNearTravelingMerchant(world)) {
       audioEngine.playSfx('click');
       setShopInitialTab('seeds');
       setActiveModal('shop');
@@ -3079,13 +3149,15 @@ export default function App() {
         return;
       }
 
-      // Clicking directly on Shop Stall while near opens shop
+      // Clicking directly on Shop Stall or Traveling Merchant while near opens shop
       if (
-        tx >= SHOP_STALL_POS.x &&
-        tx < SHOP_STALL_POS.x + SHOP_STALL_POS.w &&
-        ty >= SHOP_STALL_POS.y &&
-        ty < SHOP_STALL_POS.y + SHOP_STALL_POS.h &&
-        isNearShopStall(world)
+        (tx >= SHOP_STALL_POS.x &&
+          tx < SHOP_STALL_POS.x + SHOP_STALL_POS.w &&
+          ty >= SHOP_STALL_POS.y &&
+          ty < SHOP_STALL_POS.y + SHOP_STALL_POS.h &&
+          isNearShopStall(world)) ||
+        (Math.hypot(tx + 0.5 - TRAVELING_MERCHANT_POS.x, ty + 0.5 - TRAVELING_MERCHANT_POS.y) <= 1.2 &&
+          isNearTravelingMerchant(world))
       ) {
         audioEngine.playSfx('click');
         setShopInitialTab('seeds');
@@ -3257,6 +3329,9 @@ export default function App() {
             audioEngine.playSfx('click');
             setCraftInitialTab('kitchen');
             setActiveModal('craft');
+          } else if (res.wishOutcome === 'open_chest') {
+            audioEngine.playSfx('click');
+            setActiveModal('chest');
           } else {
             const isBrew = res.wishOutcome === 'butter' || res.wishOutcome === 'herbal_tea';
             audioEngine.playSfx(isBrew ? 'brew' : 'harvest');
@@ -4044,14 +4119,56 @@ export default function App() {
             }
             advanceRushProgress();
           }
-        } else if (gameModeRef.current === 'multiplayer' && world.fireflies?.length) {
-          stepFireflies(world, dt);
-          const nearFf = world.fireflies.find(
-            (f) => Math.hypot(f.x - world.player.x, f.y - world.player.y) <= 1.05
-          );
-          if (nearFf && nowWall - lastFireflyCatchSentAtRef.current >= 600) {
-            lastFireflyCatchSentAtRef.current = nowWall;
-            sendWs({ type: 'action:catch_firefly', id: nearFf.id });
+
+          // Daytime Fluttering Butterflies (pollinate nearby crops & grant +10g)
+          if (nowWall - lastButterflySyncAtRef.current >= 3600) {
+            lastButterflySyncAtRef.current = nowWall;
+            syncDayButterflies(world);
+          }
+          stepButterflies(world, dt);
+          const caughtBf = catchNearbyButterfly(world, 0.95);
+          if (caughtBf.caught) {
+            audioEngine.playSfx('firefly');
+            spawnParticleBurst(world.player.x * TILE_SIZE, world.player.y * TILE_SIZE, caughtBf.color, 12, 42);
+            addFloatingText(
+              world.player.x * TILE_SIZE,
+              (world.player.y - 0.9) * TILE_SIZE,
+              caughtBf.boostedCrop
+                ? langRef.current === 'ar'
+                  ? '🦋 +10 ذهب · تلقيح!'
+                  : '🦋 +10g · Pollinated!'
+                : langRef.current === 'ar'
+                ? '🦋 +10 ذهب'
+                : '🦋 +10g',
+              '#fde047'
+            );
+            if (caughtBf.leveledUpTo) {
+              audioEngine.playSfx('levelup');
+              const lvlMsg = UI_TEXT[langRef.current].levelUpToast.replace('{n}', String(caughtBf.leveledUpTo));
+              addFloatingText(world.player.x * TILE_SIZE, (world.player.y - 1.5) * TILE_SIZE, lvlMsg, '#fde047');
+            }
+            advanceRushProgress();
+          }
+        } else if (gameModeRef.current === 'multiplayer') {
+          if (world.fireflies?.length) {
+            stepFireflies(world, dt);
+            const nearFf = world.fireflies.find(
+              (f) => Math.hypot(f.x - world.player.x, f.y - world.player.y) <= 1.05
+            );
+            if (nearFf && nowWall - lastFireflyCatchSentAtRef.current >= 600) {
+              lastFireflyCatchSentAtRef.current = nowWall;
+              sendWs({ type: 'action:catch_firefly', id: nearFf.id });
+            }
+          }
+          if (world.butterflies?.length) {
+            stepButterflies(world, dt);
+            const nearBf = world.butterflies.find(
+              (b) => Math.hypot(b.x - world.player.x, b.y - world.player.y) <= 1.05
+            );
+            if (nearBf && nowWall - lastButterflyCatchSentAtRef.current >= 600) {
+              lastButterflyCatchSentAtRef.current = nowWall;
+              sendWs({ type: 'action:catch_butterfly', id: nearBf.id });
+            }
           }
         }
 
@@ -4156,6 +4273,9 @@ export default function App() {
               activeEmotesMap[id] = entry.text;
             }
           }
+          if (mapPingsRef.current.length > 0) {
+            mapPingsRef.current = mapPingsRef.current.filter((p) => p.expiresAtMs > nowMs);
+          }
           renderGameWorld(
             ctx,
             rect.width,
@@ -4176,7 +4296,8 @@ export default function App() {
               : { name: '', colorIndex: 0, style: farmerStyleRef.current },
             gameModeRef.current === 'multiplayer' ? voiceStatesRef.current : undefined,
             activeEmotesMap,
-            localEmote
+            localEmote,
+            gameModeRef.current === 'multiplayer' ? mapPingsRef.current : undefined
           );
         }
       }
@@ -4226,6 +4347,8 @@ export default function App() {
             ? 'sleep'
             : isNearShopStall(world)
             ? 'shop'
+            : isNearTravelingMerchant(world)
+            ? 'merchant'
             : isNearWell(world)
             ? 'well'
             : isNearShippingBin(world)
@@ -4307,9 +4430,21 @@ export default function App() {
           }}
           onPointerDown={(e) => {
             if (phase !== 'playing' || activeModal !== 'none') return;
+            if (e.button === 2) return;
             const tileCoords = screenToTile(e.clientX, e.clientY);
             if (tileCoords) {
               handleTileClickAction(tileCoords.x, tileCoords.y);
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            if (phase !== 'playing' || activeModal !== 'none' || gameModeRef.current !== 'multiplayer') {
+              return;
+            }
+            const tileCoords = screenToTile(e.clientX, e.clientY);
+            if (tileCoords) {
+              audioEngine.playSfx('click');
+              sendWs({ type: 'action:map_ping', tx: tileCoords.x, ty: tileCoords.y });
             }
           }}
         />
@@ -4580,7 +4715,7 @@ export default function App() {
         <TouchControls
           visible={touchControlsEnabled}
           lang={lang}
-          nearPromptLabel={hud.nearPrompt?.label ?? null}
+          nearPromptLabel={hud.nearPrompt ? getNearPromptLabel(hud.nearPrompt.action, lang) : null}
           dashCooldownSec={dashCooldownSec}
           onVectorChange={handleJoystickVector}
           onUseTool={() => {
@@ -4644,6 +4779,72 @@ export default function App() {
           hasCat={Boolean(worldRef.current.cat)}
           marketSurgeCrop={worldRef.current.marketSurgeCrop}
           dailyOrder={worldRef.current.dailyOrder}
+          unlockedExpansions={worldRef.current.unlockedExpansions ?? []}
+          houseLevel={
+            worldRef.current.houseLevel === 2 || worldRef.current.houseLevel === 3
+              ? worldRef.current.houseLevel
+              : 1
+          }
+          merchantDeals={worldRef.current.merchantDeals ?? []}
+          onBuyMerchantDeal={(dealIndex: number) => {
+            if (gameModeRef.current === 'multiplayer') {
+              sendWs({ type: 'action:merchant_buy', dealIndex });
+              return;
+            }
+            const res = buyMerchantDeal(worldRef.current, dealIndex);
+            audioEngine.playSfx(res.ok ? 'coin' : 'error');
+            if (res.ok) {
+              if (res.itemId) {
+                const label = getItemLabel(res.itemId, langRef.current).name;
+                addFloatingText(
+                  worldRef.current.player.x * TILE_SIZE,
+                  (worldRef.current.player.y - 1) * TILE_SIZE,
+                  `+${res.qty ?? 1} ${label}`,
+                  '#d8b4fe'
+                );
+              }
+              saveFarm();
+            }
+            syncHud();
+          }}
+          onUpgradeHouse={() => {
+            if (gameModeRef.current === 'multiplayer') {
+              sendWs({ type: 'action:upgrade_house' });
+              return;
+            }
+            const res = upgradeFarmhouse(worldRef.current);
+            audioEngine.playSfx(res.ok ? 'fanfare' : 'error');
+            if (res.ok) {
+              const fxT = getFeatureText(langRef.current);
+              triggerCelebration(
+                `${fxT.houseUpgradeTitle} (${fxT.houseLevelLabel.replace('{lv}', String(res.newLevel ?? 2))})`,
+                res.newLevel === 3 ? fxT.houseLv3Benefit : fxT.houseLv2Benefit,
+                'gold',
+                true
+              );
+              saveFarm();
+            }
+            syncHud();
+          }}
+          onExpandLand={(zone: ExpansionZoneId) => {
+            if (gameModeRef.current === 'multiplayer') {
+              sendWs({ type: 'action:expand_land', zone });
+              return;
+            }
+            const res = unlockLandExpansion(worldRef.current, zone);
+            audioEngine.playSfx(res.ok ? 'fanfare' : 'error');
+            if (res.ok) {
+              const fxT = getFeatureText(langRef.current);
+              triggerCelebration(
+                zone === 'east' ? fxT.landEastName : fxT.landSouthName,
+                zone === 'east' ? fxT.landEastDesc : fxT.landSouthDesc,
+                'emerald',
+                true
+              );
+              saveFarm();
+            }
+            syncHud();
+          }}
           onFulfillOrder={() => {
             if (gameModeRef.current === 'multiplayer') {
               sendWs({ type: 'action:order_fulfill' });
@@ -4749,6 +4950,38 @@ export default function App() {
             }
             const res = buyFarmCat(worldRef.current);
             audioEngine.playSfx(res.ok ? 'purr' : 'error');
+            if (res.ok) saveFarm();
+            syncHud();
+          }}
+          onClose={() => {
+            audioEngine.playSfx('click');
+            setActiveModal('none');
+          }}
+        />
+      )}
+
+      {phase === 'playing' && activeModal === 'chest' && (
+        <CommunityChestModal
+          lang={lang}
+          inventory={hud.inventory}
+          sharedChest={worldRef.current.sharedChest ?? {}}
+          onDeposit={(itemId: ItemId, qty: number) => {
+            if (gameModeRef.current === 'multiplayer') {
+              sendWs({ type: 'action:chest_deposit', itemId, qty });
+              return;
+            }
+            const res = depositToSharedChest(worldRef.current, itemId, qty);
+            audioEngine.playSfx(res.ok ? 'place' : 'error');
+            if (res.ok) saveFarm();
+            syncHud();
+          }}
+          onWithdraw={(itemId: ItemId, qty: number) => {
+            if (gameModeRef.current === 'multiplayer') {
+              sendWs({ type: 'action:chest_withdraw', itemId, qty });
+              return;
+            }
+            const res = withdrawFromSharedChest(worldRef.current, itemId, qty);
+            audioEngine.playSfx(res.ok ? 'place' : 'error');
             if (res.ok) saveFarm();
             syncHud();
           }}

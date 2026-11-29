@@ -184,6 +184,13 @@ export function EcoPhoneModal({
   );
   const pestsCount = world.tiles.filter((tile) => Boolean(tile.crop?.pestInfested)).length;
   const plantedCropsCount = world.tiles.filter((tile) => Boolean(tile.crop && !tile.crop.withered)).length;
+  const ripeCropsCount = world.tiles.filter(
+    (tile) => Boolean(tile.crop && !tile.crop.withered && tile.crop.growthDays >= CROPS[tile.crop.type].daysToGrow)
+  ).length;
+  const needsWaterCount = world.tiles.filter(
+    (tile) => Boolean(tile.crop && !tile.crop.withered && !tile.watered && tile.crop.growthDays < CROPS[tile.crop.type].daysToGrow)
+  ).length;
+  const merchantInTown = (world.merchantDeals?.length ?? 0) > 0;
   const animalsCount =
     (world.chickens?.length ?? 0) +
     (world.cows?.length ?? 0) +
@@ -472,9 +479,9 @@ export function EcoPhoneModal({
             {/* 1. HOME SCREEN LAUNCHER */}
             {activeApp === 'home' && (
               <>
-                {/* Mini Live Farm Widget */}
-                <div className="rounded-2xl bg-gradient-to-br from-[#2d4d25] to-[#1a3317] text-[#fdf3dc] p-3 border-2 border-[#4ade80]/50 shadow-sm">
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                {/* Mini Live Farm Widget + Daily Farm Radar */}
+                <div className="rounded-2xl bg-gradient-to-br from-[#2d4d25] to-[#1a3317] text-[#fdf3dc] p-3 border-2 border-[#4ade80]/50 shadow-sm space-y-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#bbf7d0] flex items-center gap-1.5">
                       <Leaf className="w-3.5 h-3.5 text-[#4ade80]" />
                       <span>{getEcoRankLabel(eco.rank, lang)}</span>
@@ -489,6 +496,43 @@ export function EcoPhoneModal({
                     <span>🏛️ {world.collectedRelics?.length ?? 0}/{RELIC_ORDER.length}</span>
                     {pestsCount > 0 && (
                       <span className="text-[#fca5a5] font-bold">🐛 {pestsCount} {fx.pestBadge}</span>
+                    )}
+                  </div>
+                  <div className="pt-1.5 border-t border-white/15 text-[10px] space-y-1">
+                    <div className="font-bold text-[#a7f3d0]">{pt.radarTitle}</div>
+                    {ripeCropsCount === 0 && needsWaterCount === 0 && !merchantInTown && !orderReady ? (
+                      <div className="text-[#d1fae5]/85">{pt.radarAllGood}</div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {ripeCropsCount > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-[#fde047]/20 text-[#fef08a] font-semibold">
+                            🌾 {pt.radarRipe.replace('{n}', String(ripeCropsCount))}
+                          </span>
+                        )}
+                        {needsWaterCount > 0 && (
+                          <span className="px-2 py-0.5 rounded bg-[#38bdf8]/20 text-[#bae6fd] font-semibold">
+                            💧 {pt.radarNeedsWater.replace('{n}', String(needsWaterCount))}
+                          </span>
+                        )}
+                        {merchantInTown && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateModal('shop')}
+                            className="px-2 py-0.5 rounded bg-[#c084fc]/25 hover:bg-[#c084fc]/40 text-[#f3e8ff] font-semibold cursor-pointer"
+                          >
+                            🛒 {pt.radarMerchantInTown}
+                          </button>
+                        )}
+                        {orderReady && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveApp('market')}
+                            className="px-2 py-0.5 rounded bg-[#22c55e]/25 hover:bg-[#22c55e]/40 text-[#bbf7d0] font-semibold cursor-pointer"
+                          >
+                            📦 {pt.radarOrderReady}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

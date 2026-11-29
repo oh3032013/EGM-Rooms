@@ -1445,8 +1445,72 @@ export function createCropGroup(
         g.add(root);
       }
     }
+  } else if (crop.type === 'sunflower') {
+    const stemH = stage === 1 ? 0.34 : stage === 2 ? 0.56 : 0.74;
+    const stem = new THREE.Mesh(
+      geos.get(`sun_stem_v3:${stage}`, () => new THREE.CylinderGeometry(0.025, 0.038, stemH, 8)),
+      leafMat
+    );
+    stem.position.y = stemH / 2;
+    g.add(stem);
+    const leafGeo = geos.get('crop_vineLeaf_v3', () => createHeartShapeGeo(0.25, 0.02));
+    for (const [dir, ly] of [[-1, stemH * 0.36], [1, stemH * 0.55]]) {
+      const lf = new THREE.Mesh(leafGeo, leafMat);
+      lf.scale.setScalar(0.65);
+      lf.rotation.x = -Math.PI / 2 + dir * 0.35;
+      lf.rotation.z = dir * 0.9;
+      lf.position.set(dir * 0.1, ly, 0.04);
+      g.add(lf);
+    }
+    if (stage >= 2) {
+      const headRad = stage === 3 ? 0.17 : 0.11;
+      const disk = new THREE.Mesh(
+        geos.get(`sun_disk_v3:${stage}`, () => new THREE.CylinderGeometry(headRad, headRad * 0.85, 0.05, 14)),
+        accentMat
+      );
+      disk.rotation.x = Math.PI / 2 - 0.35;
+      disk.position.set(0, stemH + 0.02, 0.04);
+      g.add(disk);
+      const petalGeo = geos.get('sun_petal_v3', () => new THREE.SphereGeometry(0.055, 7, 6));
+      for (let p = 0; p < 10; p++) {
+        const ang = (p / 10) * Math.PI * 2;
+        const pet = new THREE.Mesh(petalGeo, fruitMat);
+        pet.scale.set(1.25, 0.45, 0.75);
+        pet.position.set(
+          Math.cos(ang) * (headRad + 0.045),
+          stemH + 0.02 + Math.sin(ang) * (headRad + 0.045) * 0.9,
+          0.035 + Math.sin(ang) * 0.025
+        );
+        g.add(pet);
+      }
+    }
+  } else if (crop.type === 'potato') {
+    const mound = new THREE.Mesh(
+      geos.get('pot_mound_v3', () => new THREE.SphereGeometry(0.28, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+      mats.tilledWetMat
+    );
+    mound.scale.set(1.15, 0.48, 1.15);
+    g.add(mound);
+    const bushRad = stage === 1 ? 0.14 : stage === 2 ? 0.19 : 0.22;
+    const foliage = new THREE.Mesh(
+      geos.get(`bush_v3:${stage}`, () =>
+        sculptOrganic(new THREE.IcosahedronGeometry(bushRad, 2), 0.14, 12, 2)
+      ),
+      leafMat
+    );
+    foliage.position.y = 0.18;
+    g.add(foliage);
+    if (stage >= 2) {
+      const tuberGeo = geos.get('pot_tuber_v3', () => new THREE.SphereGeometry(0.068, 10, 8));
+      for (const [px, pz, sx] of [[-0.16, 0.14, 1.3], [0.16, 0.1, 1.15], [0.02, -0.17, 1.25]]) {
+        const tub = new THREE.Mesh(tuberGeo, fruitMat);
+        tub.scale.set(sx, 0.75, 0.9);
+        tub.position.set(px, 0.065, pz);
+        g.add(tub);
+      }
+    }
   } else {
-    // Bush / trellis crops: tomato, strawberry, bean
+    // Bush / trellis crops: tomato, strawberry, bean, chili
     const bushRad = stage === 1 ? 0.15 : stage === 2 ? 0.21 : 0.25;
     const bushGeo = geos.get(`bush_v3:${stage}`, () =>
       sculptOrganic(new THREE.IcosahedronGeometry(bushRad, 2), 0.14, 12, 2)
@@ -1470,16 +1534,25 @@ export function createCropGroup(
       g.add(stake);
     }
     if (stage >= 2) {
-      const berryGeo = geos.get('crop_berry_v3', () =>
+      const berryGeo = geos.get(
         crop.type === 'bean'
-          ? new THREE.CapsuleGeometry(0.034, 0.12, 5, 8)
-          : new THREE.SphereGeometry(0.068, 12, 10)
+          ? 'crop_bean_v3'
+          : crop.type === 'chili'
+          ? 'crop_chili_v3'
+          : 'crop_berry_v3',
+        () =>
+          crop.type === 'bean'
+            ? new THREE.CapsuleGeometry(0.034, 0.12, 5, 8)
+            : crop.type === 'chili'
+            ? new THREE.ConeGeometry(0.038, 0.15, 8)
+            : new THREE.SphereGeometry(0.068, 12, 10)
       );
-      const bMat = stage === 3 ? fruitMat : accentMat;
+      const bMat = stage === 3 ? fruitMat : crop.type === 'chili' ? fruitMat : accentMat;
       for (const [bx, by, bz] of [[0.15, 0.26, 0.15], [-0.14, 0.22, 0.16], [0.06, 0.35, -0.14]]) {
         const b = new THREE.Mesh(berryGeo, bMat);
         b.position.set(bx, by, bz);
         if (crop.type === 'strawberry') b.scale.set(0.9, 1.15, 0.9);
+        if (crop.type === 'chili') b.rotation.x = Math.PI - 0.22;
         g.add(b);
       }
     }
@@ -2067,6 +2140,371 @@ export function createStructureGroup(
       );
       orb.position.y = 0.8;
       g.add(orb);
+      break;
+    }
+    case 'greenhouse': {
+      const base = new THREE.Mesh(
+        geos.get('gh_base_v3', () => createRoundedBox(0.92, 0.16, 0.92, 0.03, 0.015)),
+        mats.woodMat
+      );
+      base.position.y = 0.08;
+      g.add(base);
+      const postGeo = geos.get('gh_post_v3', () => new THREE.CylinderGeometry(0.03, 0.03, 0.66, 8));
+      for (const [px, pz] of [[-0.41, -0.41], [0.41, -0.41], [-0.41, 0.41], [0.41, 0.41]]) {
+        const p = new THREE.Mesh(postGeo, mats.darkWoodMat);
+        p.position.set(px, 0.44, pz);
+        g.add(p);
+      }
+      const glass = new THREE.Mesh(
+        geos.get('gh_glass_v3', () => createRoundedBox(0.84, 0.56, 0.84, 0.04, 0.015)),
+        mats.getTransparent('#bae6fd', 0.36, 0.15)
+      );
+      glass.position.y = 0.44;
+      g.add(glass);
+      const roof = new THREE.Mesh(
+        geos.get('gh_roof_v3', () => new THREE.ConeGeometry(0.64, 0.34, 4)),
+        mats.getTransparent('#e0f2fe', 0.42, 0.12)
+      );
+      roof.position.y = 0.88;
+      roof.rotation.y = Math.PI / 4;
+      g.add(roof);
+      break;
+    }
+    case 'owl_box': {
+      const post = new THREE.Mesh(
+        geos.get('owl_post_v3', () => new THREE.CylinderGeometry(0.045, 0.06, 0.72, 8)),
+        mats.barkMat
+      );
+      post.position.y = 0.36;
+      g.add(post);
+      const box = new THREE.Mesh(
+        geos.get('owl_box_v3', () => createRoundedBox(0.36, 0.38, 0.32, 0.03, 0.015)),
+        mats.woodMat
+      );
+      box.position.y = 0.88;
+      g.add(box);
+      const roof = new THREE.Mesh(
+        geos.get('owl_roof_v3', () => new THREE.ConeGeometry(0.3, 0.22, 4)),
+        mats.roofMat
+      );
+      roof.position.y = 1.16;
+      roof.rotation.y = Math.PI / 4;
+      g.add(roof);
+      const hole = new THREE.Mesh(
+        geos.get('owl_hole_v3', () => new THREE.CircleGeometry(0.075, 12)),
+        mats.getSolid('#1c1917', 0.9, 0.0)
+      );
+      hole.position.set(0, 0.9, 0.165);
+      g.add(hole);
+      break;
+    }
+    case 'butter_churn': {
+      const barrel = new THREE.Mesh(
+        geos.get('bc_barrel_v3', () => new THREE.CylinderGeometry(0.22, 0.28, 0.56, 14)),
+        mats.woodMat
+      );
+      barrel.position.y = 0.28;
+      g.add(barrel);
+      const bandGeo = geos.get('bc_band_v3', () => new THREE.TorusGeometry(0.25, 0.02, 6, 16));
+      for (const by of [0.16, 0.42]) {
+        const band = new THREE.Mesh(bandGeo, mats.ironMat);
+        band.rotation.x = Math.PI / 2;
+        band.position.y = by;
+        g.add(band);
+      }
+      const rod = new THREE.Mesh(
+        geos.get('bc_rod_v3', () => new THREE.CylinderGeometry(0.025, 0.025, 0.5, 8)),
+        mats.darkWoodMat
+      );
+      rod.position.y = 0.72;
+      g.add(rod);
+      const handle = new THREE.Mesh(
+        geos.get('bc_handle_v3', () => createRoundedBox(0.22, 0.05, 0.05, 0.015, 0.008)),
+        mats.brassMat
+      );
+      handle.position.y = 0.96;
+      g.add(handle);
+      break;
+    }
+    case 'tea_kettle': {
+      const stove = new THREE.Mesh(
+        geos.get('tk_stove_v3', () => new THREE.CylinderGeometry(0.26, 0.3, 0.24, 12)),
+        mats.stoneMat
+      );
+      stove.position.y = 0.12;
+      g.add(stove);
+      const pot = new THREE.Mesh(
+        geos.get('tk_pot_v3', () => new THREE.SphereGeometry(0.22, 14, 10)),
+        mats.copperMat
+      );
+      pot.scale.set(1, 0.85, 1);
+      pot.position.y = 0.38;
+      g.add(pot);
+      const lid = new THREE.Mesh(
+        geos.get('tk_lid_v3', () => new THREE.SphereGeometry(0.05, 8, 8)),
+        mats.brassMat
+      );
+      lid.position.y = 0.58;
+      g.add(lid);
+      const spout = new THREE.Mesh(
+        geos.get('tk_spout_v3', () => new THREE.CylinderGeometry(0.022, 0.036, 0.18, 8)),
+        mats.copperMat
+      );
+      spout.position.set(0.22, 0.44, 0);
+      spout.rotation.z = -0.7;
+      g.add(spout);
+      break;
+    }
+    case 'ladybug_house': {
+      const post = new THREE.Mesh(
+        geos.get('lb_post_v3', () => new THREE.CylinderGeometry(0.04, 0.05, 0.54, 8)),
+        mats.woodMat
+      );
+      post.position.y = 0.27;
+      g.add(post);
+      const dome = new THREE.Mesh(
+        geos.get('lb_dome_v3', () => new THREE.SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+        mats.getSolid('#dc2626', 0.42, 0.05)
+      );
+      dome.position.y = 0.54;
+      g.add(dome);
+      const spotGeo = geos.get('lb_spot_v3', () => new THREE.SphereGeometry(0.038, 6, 6));
+      const spotMat = mats.getSolid('#1c1917', 0.8, 0.0);
+      for (const [sx, sy, sz] of [[-0.1, 0.68, 0.14], [0.11, 0.66, 0.13], [0, 0.74, -0.11]]) {
+        const sp = new THREE.Mesh(spotGeo, spotMat);
+        sp.position.set(sx, sy, sz);
+        g.add(sp);
+      }
+      break;
+    }
+    case 'cooking_stove': {
+      const hearth = new THREE.Mesh(
+        geos.get('cs_hearth_v3', () => createRoundedBox(0.78, 0.54, 0.66, 0.04, 0.02)),
+        mats.brickMat
+      );
+      hearth.position.y = 0.27;
+      g.add(hearth);
+      const plate = new THREE.Mesh(
+        geos.get('cs_plate_v3', () => createRoundedBox(0.8, 0.07, 0.68, 0.02, 0.01)),
+        mats.ironMat
+      );
+      plate.position.y = 0.56;
+      g.add(plate);
+      const embers = new THREE.Mesh(
+        geos.get('cs_embers_v3', () => createRoundedBox(0.28, 0.18, 0.04, 0.02, 0.01)),
+        mats.getEmissive('#f97316', '#f97316', 1.2)
+      );
+      embers.position.set(0, 0.2, 0.33);
+      g.add(embers);
+      const flue = new THREE.Mesh(
+        geos.get('cs_flue_v3', () => new THREE.CylinderGeometry(0.08, 0.09, 0.52, 10)),
+        mats.ironMat
+      );
+      flue.position.set(-0.22, 0.84, -0.16);
+      g.add(flue);
+      break;
+    }
+    case 'wooden_bench': {
+      const seat = new THREE.Mesh(
+        geos.get('wb_seat_v3', () => createRoundedBox(0.84, 0.08, 0.36, 0.02, 0.01)),
+        mats.woodMat
+      );
+      seat.position.y = 0.32;
+      g.add(seat);
+      const back = new THREE.Mesh(
+        geos.get('wb_back_v3', () => createRoundedBox(0.84, 0.28, 0.07, 0.02, 0.01)),
+        mats.woodMat
+      );
+      back.position.set(0, 0.52, -0.15);
+      g.add(back);
+      const legGeo = geos.get('wb_leg_v3', () => createRoundedBox(0.08, 0.32, 0.32, 0.02, 0.01));
+      for (const lx of [-0.34, 0.34]) {
+        const l = new THREE.Mesh(legGeo, mats.darkWoodMat);
+        l.position.set(lx, 0.16, 0);
+        g.add(l);
+      }
+      break;
+    }
+    case 'festive_lantern': {
+      const post = new THREE.Mesh(
+        geos.get('fl_post_v3', () => new THREE.CylinderGeometry(0.045, 0.06, 0.96, 8)),
+        mats.darkWoodMat
+      );
+      post.position.set(-0.14, 0.48, 0);
+      g.add(post);
+      const arm = new THREE.Mesh(
+        geos.get('fl_arm_v3', () => createRoundedBox(0.36, 0.05, 0.06, 0.015, 0.008)),
+        mats.darkWoodMat
+      );
+      arm.position.set(0.02, 0.94, 0);
+      g.add(arm);
+      const bulb = new THREE.Mesh(
+        geos.get('fl_bulb_v3', () => new THREE.SphereGeometry(0.14, 12, 10)),
+        mats.getEmissive('#f59e0b', '#fbbf24', 1.25)
+      );
+      bulb.scale.set(0.9, 1.25, 0.9);
+      bulb.position.set(0.16, 0.74, 0);
+      g.add(bulb);
+      break;
+    }
+    case 'garden_arch': {
+      const postGeo = geos.get('ga_post_v3', () => new THREE.CylinderGeometry(0.05, 0.06, 0.98, 8));
+      for (const px of [-0.42, 0.42]) {
+        const p = new THREE.Mesh(postGeo, mats.woodMat);
+        p.position.set(px, 0.49, 0);
+        g.add(p);
+      }
+      const arch = new THREE.Mesh(
+        geos.get('ga_arch_v3', () => new THREE.TorusGeometry(0.42, 0.055, 8, 18, Math.PI)),
+        mats.getSolid('#2e7d32', 0.8, 0.0)
+      );
+      arch.position.set(0, 0.98, 0);
+      g.add(arch);
+      const bloomGeo = geos.get('ga_bloom_v3', () => new THREE.SphereGeometry(0.065, 8, 8));
+      for (const [bx, by, col] of [
+        [-0.36, 1.18, '#f472b6'],
+        [0, 1.4, '#fde047'],
+        [0.36, 1.18, '#fb7185'],
+      ] as const) {
+        const bl = new THREE.Mesh(bloomGeo, mats.getSolid(col, 0.45, 0.0));
+        bl.position.set(bx, by, 0.05);
+        g.add(bl);
+      }
+      break;
+    }
+    case 'grain_mill': {
+      const base = new THREE.Mesh(
+        geos.get('gm_base_v3', () => new THREE.CylinderGeometry(0.32, 0.38, 0.62, 12)),
+        mats.stoneMat
+      );
+      base.position.y = 0.31;
+      g.add(base);
+      const hopper = new THREE.Mesh(
+        geos.get('gm_hopper_v3', () => new THREE.ConeGeometry(0.34, 0.32, 8)),
+        mats.woodMat
+      );
+      hopper.rotation.x = Math.PI;
+      hopper.position.y = 0.76;
+      g.add(hopper);
+      const wheel = new THREE.Group();
+      wheel.position.set(0, 0.96, 0);
+      wheel.name = 'spin_head';
+      const barGeo = geos.get('gm_bar_v3', () => createRoundedBox(0.56, 0.06, 0.08, 0.015, 0.008));
+      for (const ry of [0, Math.PI / 2]) {
+        const b = new THREE.Mesh(barGeo, mats.darkWoodMat);
+        b.rotation.y = ry;
+        wheel.add(b);
+      }
+      g.add(wheel);
+      break;
+    }
+    case 'juice_press': {
+      const frame = new THREE.Mesh(
+        geos.get('jp_frame_v3', () => createRoundedBox(0.68, 0.68, 0.14, 0.03, 0.015)),
+        mats.darkWoodMat
+      );
+      frame.position.y = 0.34;
+      g.add(frame);
+      const vat = new THREE.Mesh(
+        geos.get('jp_vat_v3', () => new THREE.CylinderGeometry(0.24, 0.24, 0.38, 14)),
+        mats.woodMat
+      );
+      vat.position.y = 0.22;
+      g.add(vat);
+      const juice = new THREE.Mesh(
+        geos.get('jp_juice_v3', () => new THREE.CircleGeometry(0.2, 14)),
+        mats.getSolid('#f43f5e', 0.2, 0.08)
+      );
+      juice.rotation.x = -Math.PI / 2;
+      juice.position.y = 0.42;
+      g.add(juice);
+      const crank = new THREE.Mesh(
+        geos.get('jp_crank_v3', () => createRoundedBox(0.36, 0.05, 0.05, 0.015, 0.008)),
+        mats.brassMat
+      );
+      crank.position.y = 0.72;
+      g.add(crank);
+      break;
+    }
+    case 'thorn_hedge': {
+      const hedge = new THREE.Mesh(
+        geos.get('th_body_v3', () =>
+          sculptOrganic(createRoundedBox(0.88, 0.56, 0.62, 0.08, 0.025), 0.14, 11, 4)
+        ),
+        mats.getSolid('#166534', 0.88, 0.0)
+      );
+      hedge.position.y = 0.28;
+      g.add(hedge);
+      const thornGeo = geos.get('th_thorn_v3', () => new THREE.ConeGeometry(0.04, 0.16, 6));
+      const thornMat = mats.darkWoodMat;
+      for (const [tx, ty, tz, rz] of [
+        [-0.28, 0.58, 0.12, 0.2],
+        [0, 0.62, -0.08, -0.15],
+        [0.26, 0.56, 0.1, -0.25],
+      ]) {
+        const th = new THREE.Mesh(thornGeo, thornMat);
+        th.position.set(tx, ty, tz);
+        th.rotation.z = rz;
+        g.add(th);
+      }
+      break;
+    }
+    case 'sonic_repeller': {
+      const base = new THREE.Mesh(
+        geos.get('sr_base_v3', () => new THREE.CylinderGeometry(0.18, 0.28, 0.22, 10)),
+        mats.stoneMat
+      );
+      base.position.y = 0.11;
+      g.add(base);
+      const mast = new THREE.Mesh(
+        geos.get('sr_mast_v3', () => new THREE.CylinderGeometry(0.045, 0.06, 0.54, 10)),
+        mats.copperMat
+      );
+      mast.position.y = 0.48;
+      g.add(mast);
+      const head = new THREE.Group();
+      head.position.y = 0.8;
+      head.name = 'spin_head';
+      const ring = new THREE.Mesh(
+        geos.get('sr_ring_v3', () => new THREE.TorusGeometry(0.18, 0.035, 8, 16)),
+        mats.getEmissive('#38bdf8', '#38bdf8', 1.15)
+      );
+      ring.rotation.x = Math.PI / 2;
+      head.add(ring);
+      const core = new THREE.Mesh(
+        geos.get('sr_core_v3', () => new THREE.OctahedronGeometry(0.09, 0)),
+        mats.brassMat
+      );
+      head.add(core);
+      g.add(head);
+      break;
+    }
+    case 'community_chest': {
+      const body = new THREE.Mesh(
+        geos.get('cc_body_v3', () => createRoundedBox(0.78, 0.42, 0.54, 0.03, 0.015)),
+        mats.woodMat
+      );
+      body.position.y = 0.21;
+      g.add(body);
+      const lid = new THREE.Mesh(
+        geos.get('cc_lid_v3', () => new THREE.CylinderGeometry(0.27, 0.27, 0.78, 12, 1, false, 0, Math.PI)),
+        mats.darkWoodMat
+      );
+      lid.rotation.z = Math.PI / 2;
+      lid.position.y = 0.42;
+      g.add(lid);
+      const strapGeo = geos.get('cc_strap_v3', () => createRoundedBox(0.07, 0.45, 0.57, 0.01, 0.005));
+      for (const sx of [-0.24, 0.24]) {
+        const st = new THREE.Mesh(strapGeo, mats.brassMat);
+        st.position.set(sx, 0.23, 0);
+        g.add(st);
+      }
+      const lock = new THREE.Mesh(
+        geos.get('cc_lock_v3', () => createRoundedBox(0.11, 0.14, 0.06, 0.015, 0.008)),
+        mats.brassMat
+      );
+      lock.position.set(0, 0.36, 0.28);
+      g.add(lock);
       break;
     }
   }

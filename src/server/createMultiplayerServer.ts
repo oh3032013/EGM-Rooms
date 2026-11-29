@@ -42,13 +42,16 @@ import {
   buyFarmChicken,
   buyFluffySheep,
   buyGuardDog,
+  buyMerchantDeal,
   buyShopItem,
+  catchNearbyButterfly,
   catchNearbyFirefly,
   claimMissionReward,
   consumeInventoryItem,
   cookRecipe,
   craftItem,
   createInitialFarmState,
+  depositToSharedChest,
   eatBestFood,
   eatCrop,
   fulfillDailyOrder,
@@ -67,17 +70,24 @@ import {
   sellCropItem,
   spawnNightWildlife,
   spinLuckyWheel,
+  stepButterflies,
   stepChickens,
+  stepFireflies,
   stepLivestockAndDog,
   stepRealmCreatures,
   stepWildlife,
+  syncDayButterflies,
+  syncNightFireflies,
   travelToRealm,
   triggerMiddayDrought,
   triggerMiddayHeatwave,
+  unlockLandExpansion,
   unlockRealm,
+  upgradeFarmhouse,
   upgradeTool,
+  withdrawFromSharedChest,
 } from '../game/rules.ts';
-import type { CookedDishId, GameWorldState, ItemId, RealmId, ToolType } from '../game/types.ts';
+import type { CookedDishId, ExpansionZoneId, GameWorldState, ItemId, RealmId, ToolType } from '../game/types.ts';
 import {
   APP_VERSION,
   parsePatchManifest,
@@ -113,6 +123,7 @@ interface ServerRoom {
   tradeOffers: TradeOffer[];
   wildlifeSpawnTimer: number;
   lastTickMs: number;
+  lastAmbienceSyncMs?: number;
   emptySinceMs: number | null;
   dirtyActiveEntities: boolean;
   dirtyPassiveEntities: boolean;
@@ -532,6 +543,11 @@ export function createMultiplayerServer(
         const diff = room.world.player.maxStamina - other.maxStamina;
         other.maxStamina = room.world.player.maxStamina;
         other.stamina = Math.min(other.maxStamina, other.stamina + diff);
+      }
+      if (other.maxHealth < room.world.player.maxHealth) {
+        const diffHp = room.world.player.maxHealth - other.maxHealth;
+        other.maxHealth = room.world.player.maxHealth;
+        other.health = Math.min(other.maxHealth, other.health + diffHp);
       }
       if (other.maxWaterLevel < room.world.player.maxWaterLevel) {
         other.maxWaterLevel = room.world.player.maxWaterLevel;
@@ -1695,6 +1711,141 @@ export function createMultiplayerServer(
           leveledUpTo: res.leveledUpTo,
         });
       }
+      return;
+    }
+
+    if (msg.type === 'action:catch_butterfly') {
+      if (!Number.isFinite(msg.id)) return;
+      const res = catchNearbyButterfly(room.world, 1.35);
+      extractPlayerFromWorld(room, player);
+      if (res.caught) {
+        syncWorldToRoom(room);
+        broadcastFx(room, {
+          kind: 'toast',
+          actorId: player.id,
+          wx: player.x * TILE_SIZE,
+          wy: (player.y - 0.6) * TILE_SIZE,
+          sfx: 'firefly',
+          color: res.color,
+          count: 10,
+          text: res.boostedCrop ? '+10g 🦋🌱' : '+10g 🦋',
+          textColor: '#fde047',
+          leveledUpTo: res.leveledUpTo,
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'action:chest_deposit') {
+      if (!isOwnKey(ITEMS, msg.itemId)) return;
+      const qty = Number.isFinite(Number(msg.qty)) ? Math.max(1, Math.min(99, Math.floor(Number(msg.qty)))) : 1;
+      const res = depositToSharedChest(room.world, msg.itemId as ItemId, qty);
+      extractPlayerFromWorld(room, player);
+      if (res.ok) {
+        syncWorldToRoom(room);
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'place' } });
+      } else {
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'error' } });
+      }
+      return;
+    }
+
+    if (msg.type === 'action:chest_withdraw') {
+      if (!isOwnKey(ITEMS, msg.itemId)) return;
+      const qty = Number.isFinite(Number(msg.qty)) ? Math.max(1, Math.min(99, Math.floor(Number(msg.qty)))) : 1;
+      const res = withdrawFromSharedChest(room.world, msg.itemId as ItemId, qty);
+      extractPlayerFromWorld(room, player);
+      if (res.ok) {
+        syncWorldToRoom(room);
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'place' } });
+      } else {
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'error' } });
+      }
+      return;
+    }
+
+    if (msg.type === 'action:upgrade_house') {
+      const res = upgradeFarmhouse(room.world);
+      extractPlayerFromWorld(room, player);
+      if (res.ok) {
+        syncWorldToRoom(room);
+        broadcastFx(room, {
+          kind: 'toast',
+          actorId: player.id,
+          wx: player.x * TILE_SIZE,
+          wy: (player.y - 1) * TILE_SIZE,
+          sfx: 'quest',
+          color: '#fde047',
+          count: 20,
+          text: `🏡 Lv.${res.newLevel ?? 2}!`,
+          textColor: '#fde047',
+        });
+      } else {
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'error' } });
+      }
+      return;
+    }
+
+    if (msg.type === 'action:expand_land') {
+      if (msg.zone !== 'east' && msg.zone !== 'south') return;
+      const res = unlockLandExpansion(room.world, msg.zone as ExpansionZoneId);
+      extractPlayerFromWorld(room, player);
+      if (res.ok) {
+        syncWorldToRoom(room);
+        broadcastFx(room, {
+          kind: 'toast',
+          actorId: player.id,
+          wx: player.x * TILE_SIZE,
+          wy: (player.y - 1) * TILE_SIZE,
+          sfx: 'quest',
+          color: '#4ade80',
+          count: 22,
+          text: msg.zone === 'east' ? '🌿 +36 Plots!' : '🌿 +41 Plots!',
+          textColor: '#86efac',
+        });
+      } else {
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'error' } });
+      }
+      return;
+    }
+
+    if (msg.type === 'action:merchant_buy') {
+      if (!Number.isInteger(msg.dealIndex)) return;
+      const res = buyMerchantDeal(room.world, msg.dealIndex);
+      extractPlayerFromWorld(room, player);
+      if (res.ok) {
+        syncWorldToRoom(room);
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'coin' } });
+      } else {
+        sendToClient(ws, { type: 'fx:event', fx: { kind: 'toast', sfx: 'error' } });
+      }
+      return;
+    }
+
+    if (msg.type === 'action:map_ping') {
+      if (
+        !Number.isInteger(msg.tx) ||
+        !Number.isInteger(msg.ty) ||
+        msg.tx < 0 ||
+        msg.ty < 0 ||
+        msg.tx >= room.world.width ||
+        msg.ty >= room.world.height
+      ) {
+        return;
+      }
+      const nowPing = Date.now();
+      broadcastToRoom(room, {
+        type: 'coop:ping',
+        ping: {
+          id: `ping_${nowPing}_${Math.random().toString(36).slice(2, 6)}`,
+          tx: msg.tx,
+          ty: msg.ty,
+          actorId: player.id,
+          actorName: player.name,
+          colorIndex: player.colorIndex,
+          expiresAtMs: nowPing + 5500,
+        },
+      });
     }
   }
 
@@ -1846,6 +1997,22 @@ export function createMultiplayerServer(
       });
       stepRealmCreatures(world, dt);
 
+      if (now - (room.lastAmbienceSyncMs ?? 0) >= 3400) {
+        room.lastAmbienceSyncMs = now;
+        const prevFfCount = world.fireflies?.length ?? 0;
+        const prevBfCount = world.butterflies?.length ?? 0;
+        syncNightFireflies(world);
+        syncDayButterflies(world);
+        if (
+          (world.fireflies?.length ?? 0) !== prevFfCount ||
+          (world.butterflies?.length ?? 0) !== prevBfCount
+        ) {
+          room.dirtyPassiveEntities = true;
+        }
+      }
+      stepFireflies(world, dt);
+      stepButterflies(world, dt);
+
       if (world.wildlife.length > 0) {
         room.dirtyActiveEntities = true;
       } else if (
@@ -1854,6 +2021,8 @@ export function createMultiplayerServer(
         (world.sheep ?? []).some((s) => s.vx !== 0 || s.vy !== 0) ||
         Boolean(world.dog && (world.dog.vx !== 0 || world.dog.vy !== 0)) ||
         Boolean(world.cat && (world.cat.vx !== 0 || world.cat.vy !== 0)) ||
+        (world.fireflies?.length ?? 0) > 0 ||
+        (world.butterflies?.length ?? 0) > 0 ||
         (world.realmCreatures ?? []).some((c) => c.vx !== 0 || c.vy !== 0)
       ) {
         room.dirtyPassiveEntities = true;
@@ -1895,6 +2064,8 @@ export function createMultiplayerServer(
           sheep: world.sheep ?? [],
           dog: world.dog ?? null,
           cat: world.cat ?? null,
+          fireflies: world.fireflies ?? [],
+          butterflies: world.butterflies ?? [],
           realmCreatures: world.realmCreatures ?? [],
         });
       }

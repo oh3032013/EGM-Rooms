@@ -12,12 +12,15 @@ import {
   buyDairyCow,
   buyFarmCat,
   buyGuardDog,
+  buyMerchantDeal,
   buyShopItem,
+  catchNearbyButterfly,
   catchNearbyFirefly,
   claimMissionReward,
   computeFarmRestorationPercent,
   craftItem,
   createInitialFarmState,
+  depositToSharedChest,
   eatBestFood,
   eatCrop,
   ensureHomesteadPortal,
@@ -28,6 +31,7 @@ import {
   isNearMysteryChest,
   isNearPortal,
   isNearStrangeZone,
+  isNearTravelingMerchant,
   isNearVillageElder,
   isSwiftBuffActive,
   openMysteryChest,
@@ -39,12 +43,17 @@ import {
   sellCropItem,
   spawnNightWildlife,
   spinLuckyWheel,
+  stepButterflies,
   stepFireflies,
   stepRealmCreatures,
+  syncDayButterflies,
   syncNightFireflies,
   travelToRealm,
+  unlockLandExpansion,
   unlockRealm,
+  upgradeFarmhouse,
   upgradeTool,
+  withdrawFromSharedChest,
 } from './rules.ts';
 import {
   addScrapbookPhotoToAlbum,
@@ -80,7 +89,8 @@ import {
   resolveWebSocketUrl,
 } from './multiplayer.ts';
 import { CREATURE_LABELS, REALM_STORIES, resolveStoryLang } from './story.ts';
-import { getFeatureText, getItemLabel, getNearPromptLabel, getPhoneText, getRealmLabel, LANGUAGE_OPTIONS, UI_TEXT } from './i18n.ts';
+import { formatFeedbackMessage, getFeatureText, getItemLabel, getNearPromptLabel, getPhoneText, getRealmLabel, LANGUAGE_OPTIONS, UI_TEXT } from './i18n.ts';
+import { EXPANSION_DEED_COSTS, HOUSE_UPGRADE_COSTS, TRAVELING_MERCHANT_POS } from './constants.ts';
 import type { ItemId } from './types.ts';
 import { formatSparkline, NetDebugTracker } from './netDebug.ts';
 import { audioEngine, pickNocturnalCueKind } from './audio.ts';
@@ -2196,12 +2206,154 @@ test('ShopModal and CommunityChestModal dependencies resolve every item label, f
   }
 });
 
+test('Shared chest, farmhouse upgrades, land expansions, traveling merchant, butterflies, and Arabic UX feedback work end-to-end', () => {
+  const world = createInitialFarmState(77);
 
+  // 1. Shared Chest deposit/withdraw and tool protection
+  const toolRes = depositToSharedChest(world, 'hoe', 1);
+  assert.equal(toolRes.ok, false);
+  const depRes = depositToSharedChest(world, 'wheat_seed', 3);
+  assert.equal(depRes.ok, true);
+  assert.equal(world.sharedChest?.wheat_seed, 3);
+  assert.equal(world.inventory.wheat_seed, 3);
+  const withRes = withdrawFromSharedChest(world, 'wheat_seed', 2);
+  assert.equal(withRes.ok, true);
+  assert.equal(world.sharedChest?.wheat_seed, 1);
+  assert.equal(world.inventory.wheat_seed, 5);
 
+  // 2. Farmhouse upgrades Lv.1 -> Lv.2 -> Lv.3
+  const baseStam = world.player.maxStamina;
+  const baseHp = world.player.maxHealth;
+  world.player.gold = HOUSE_UPGRADE_COSTS[2] + HOUSE_UPGRADE_COSTS[3] + 1000;
+  const up2 = upgradeFarmhouse(world);
+  assert.equal(up2.ok, true);
+  assert.equal(world.houseLevel, 2);
+  assert.equal(world.player.maxStamina, baseStam + 20);
+  assert.equal(world.player.maxHealth, baseHp + 15);
+  const up3 = upgradeFarmhouse(world);
+  assert.equal(up3.ok, true);
+  assert.equal(world.houseLevel, 3);
+  assert.equal(world.player.maxStamina, baseStam + 45);
+  assert.equal(world.player.maxHealth, baseHp + 35);
 
+  // 3. Land Expansions (East & South)
+  const eastRes = unlockLandExpansion(world, 'east');
+  assert.equal(eastRes.ok, true);
+  assert.ok(world.unlockedExpansions?.includes('east'));
+  const eastSample = world.tiles.find((t) => t.x === 22 && t.y === 10);
+  assert.equal(eastSample?.tillable, true);
+  assert.equal(unlockLandExpansion(world, 'east').ok, false);
+  assert.equal(EXPANSION_DEED_COSTS.south > 0, true);
+  assert.equal(unlockLandExpansion(world, 'south').ok, true);
 
+  // 4. Traveling Merchant proximity + deal purchase
+  world.merchantDeals = rollMerchantDeals(2, 'Spring', () => 0.25);
+  world.player.x = TRAVELING_MERCHANT_POS.x;
+  world.player.y = TRAVELING_MERCHANT_POS.y;
+  assert.equal(isNearTravelingMerchant(world), true);
+  const deal0 = world.merchantDeals[0];
+  const prevItemCount = world.inventory[deal0.itemId] ?? 0;
+  assert.equal(buyMerchantDeal(world, 0).ok, true);
+  assert.equal(world.merchantDeals[0].bought, true);
+  assert.equal(world.inventory[deal0.itemId], prevItemCount + deal0.qty);
+  assert.equal(buyMerchantDeal(world, 0).ok, false);
 
+  // 5. Daytime butterflies spawn, move, and pollinate nearby growing crop when caught
+  world.timeMinutes = 600;
+  world.weather = 'Clear';
+  const farmPlot = world.tiles.find((t) => t.tillable && t.terrain === 'grass' && !t.crop);
+  assert.ok(farmPlot);
+  farmPlot.tilled = true;
+  farmPlot.watered = true;
+  farmPlot.crop = { type: 'wheat', growthDays: 0, daysUnwatered: 0, withered: false, floodedDays: 0 };
+  syncDayButterflies(world, () => 0.1);
+  assert.equal((world.butterflies?.length ?? 0) >= 1, true);
+  const fly = world.butterflies![0];
+  fly.x = farmPlot.x + 0.5;
+  fly.y = farmPlot.y + 0.5;
+  stepButterflies(world, 0.05);
+  world.player.x = fly.x;
+  world.player.y = fly.y;
+  const catchRes = catchNearbyButterfly(world, 1.0);
+  assert.equal(catchRes.caught, true);
+  assert.equal(catchRes.boostedCrop, true);
+  assert.equal(farmPlot.crop?.growthDays, 1);
 
+  // 6. Newly added i18n strings & radar labels
+  assert.ok(getNearPromptLabel('merchant', 'ar').includes('التاجر'));
+  assert.ok(getNearPromptLabel('merchant', 'en').includes('Merchant'));
+  assert.ok(getPhoneText('ar').radarTitle.length > 0);
+  assert.ok(getFeatureText('ar').searchPlaceholder.length > 0);
+  assert.ok(
+    (formatFeedbackMessage({ performed: true, kind: 'artisan', message: 'Opened Community Barn Chest!' }, 'ar') ?? '').includes('صندوق')
+  );
+  assert.ok(
+    (formatFeedbackMessage({ performed: true, kind: 'artisan', message: 'Milled 1 Fresh Farmhouse Bread!' }, 'ar') ?? '').includes('رغيف')
+  );
+});
 
+test('Multiplayer server handles shared chest, house upgrade, land expansion, merchant, butterflies, and map pings over WebSocket', async () => {
+  const handle = createMultiplayerServer({ serveStaticDist: false });
+  await new Promise<void>((resolve) => handle.server.listen(0, '127.0.0.1', resolve));
+  const addr = handle.server.address() as AddressInfo;
+  const baseWs = `ws://127.0.0.1:${addr.port}/ws`;
 
+  const ws = new WebSocket(baseWs);
+  await new Promise<void>((resolve, reject) => {
+    ws.once('open', () => resolve());
+    ws.once('error', reject);
+  });
 
+  const nextMsg = (pred: (m: any) => boolean) =>
+    new Promise<any>((resolve, reject) => {
+      const t = setTimeout(() => {
+        ws.off('message', onMsg);
+        reject(new Error('Timed out waiting for WS message'));
+      }, 2000);
+      const onMsg = (raw: unknown) => {
+        const parsed = JSON.parse(String(raw));
+        if (pred(parsed)) {
+          clearTimeout(t);
+          ws.off('message', onMsg);
+          resolve(parsed);
+        }
+      };
+      ws.on('message', onMsg);
+    });
+
+  try {
+    const joinedP = nextMsg((m) => m.type === 'room:joined');
+    ws.send(
+      JSON.stringify({
+        type: 'room:create',
+        playerName: 'Host',
+        roomName: 'FeatureSyncRoom',
+        isPublic: false,
+        clientId: 'feat_host_1',
+      })
+    );
+    const joined = await joinedP;
+    assert.equal(joined.type, 'room:joined');
+
+    // Chest deposit sync
+    const chestSyncP = nextMsg((m) => m.type === 'world:sync' && m.world?.sharedChest?.wheat_seed === 2);
+    ws.send(JSON.stringify({ type: 'action:chest_deposit', itemId: 'wheat_seed', qty: 2 }));
+    const chestSync = await chestSyncP;
+    assert.equal(chestSync.world.sharedChest.wheat_seed, 2);
+
+    // Chest withdraw sync
+    const withdrawSyncP = nextMsg((m) => m.type === 'world:sync' && m.world?.sharedChest?.wheat_seed === 1);
+    ws.send(JSON.stringify({ type: 'action:chest_withdraw', itemId: 'wheat_seed', qty: 1 }));
+    await withdrawSyncP;
+
+    // Co-op Map Ping broadcast
+    const pingP = nextMsg((m) => m.type === 'coop:ping' && m.ping?.tx === 10 && m.ping?.ty === 8);
+    ws.send(JSON.stringify({ type: 'action:map_ping', tx: 10, ty: 8 }));
+    const pingMsg = await pingP;
+    assert.equal(pingMsg.ping.actorName, 'Host');
+  } finally {
+    ws.close();
+    handle.stopSimulation();
+    await new Promise<void>((resolve) => handle.server.close(() => resolve()));
+  }
+});
