@@ -1,9 +1,11 @@
+import 'dotenv/config';
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { askFarmAdvisor } from './advisorService.ts';
 import {
   CRAFT_RECIPES,
   DAY_END_MINUTES,
@@ -1907,7 +1909,7 @@ export function createMultiplayerServer(
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), geolocation=()');
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, If-None-Match');
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);
@@ -1919,6 +1921,67 @@ export function createMultiplayerServer(
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
   });
+
+  const advisorRateLimits = new Map<string, { windowStart: number; count: number }>();
+  const ADVISOR_MAX_PER_MIN = 20;
+
+  app.post(
+    '/api/advisor',
+    express.json({ limit: '16kb' }),
+    async (req, res) => {
+      const ip = req.ip || req.socket.remoteAddress || 'unknown';
+      const now = Date.now();
+      const bucket = advisorRateLimits.get(ip);
+      if (!bucket || now - bucket.windowStart >= 60_000) {
+        advisorRateLimits.set(ip, { windowStart: now, count: 1 });
+      } else {
+        bucket.count += 1;
+        if (bucket.count > ADVISOR_MAX_PER_MIN) {
+          res.status(429).json({
+            ok: false,
+            code: 'ADVISOR_RATE_LIMITED',
+            error: 'Too many advisor requests. Please wait a minute.',
+          });
+          return;
+        }
+      }
+
+      const result = await askFarmAdvisor(req.body);
+      if (!result.ok) {
+        res.status(result.status).json({
+          ok: false,
+          code: result.code,
+          error: result.error,
+        });
+        return;
+      }
+
+      res.status(200).json({
+        ok: true,
+        answer: result.answer,
+        model: result.model,
+      });
+    }
+  );
+
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (err && typeof err === 'object' && 'type' in err && (err as { type?: string }).type === 'entity.too.large') {
+        res.status(413).json({ ok: false, code: 'PAYLOAD_TOO_LARGE', error: 'Request payload is too large.' });
+        return;
+      }
+      if (err instanceof SyntaxError && 'status' in err) {
+        res.status(400).json({ ok: false, code: 'INVALID_JSON', error: 'Invalid JSON request body.' });
+        return;
+      }
+      next(err);
+    }
+  );
 
   app.get('/api/version', (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, BookOpen, Camera, Check, Compass, Copy, Eye, Flame, Gamepad2, Hammer, Handshake, Headphones, Leaf, Link2, LogOut, Map as MapIcon, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Moon, PackageCheck, PartyPopper, Pause, PhoneOff, Satellite, ScrollText, Send, ShoppingBag, Sparkles, Timer, Trophy, Users, Utensils, Volume2, VolumeX, Wind, X, Zap } from 'lucide-react';
+import { AudioLines, BookOpen, Camera, Check, Compass, Copy, Eye, Flame, Gamepad2, Hammer, Handshake, Headphones, Leaf, Link2, LogOut, Map as MapIcon, Maximize2, MessageSquare, Mic, MicOff, Minimize2, Moon, PackageCheck, PartyPopper, Pause, PhoneCall, PhoneIncoming, PhoneOff, Satellite, ScrollText, Send, ShoppingBag, Smartphone, Sparkles, Timer, Trophy, Users, Utensils, Volume2, VolumeX, Wind, X, Zap } from 'lucide-react';
 import { CROPS, ITEMS, REALM_DEFS } from '../game/constants';
+import { VILLAGER_PROFILES, type VillagerCallEntry } from '../game/funFeatures';
 import {
   formatMorningSummaryText,
   formatTimeLocalized,
   getFeatureText,
   getItemLabel,
   getNearPromptLabel,
+  getPhoneText,
   getRealmLabel,
   translateSeason,
   translateWeather,
@@ -153,6 +155,12 @@ interface GameHUDProps {
   onOpenCoopHub?: () => void;
   coopChallenge?: CoopChallengeState | null;
   pendingTradesCount?: number;
+  onOpenPhone?: () => void;
+  scrapbookCount?: number;
+  incomingCall?: VillagerCallEntry | null;
+  unreadCallsCount?: number;
+  onAnswerIncomingCall?: (callId: string) => void;
+  onDeclineIncomingCall?: (callId: string) => void;
 }
 
 export function GameHUD({
@@ -217,9 +225,16 @@ export function GameHUD({
   onOpenCoopHub,
   coopChallenge = null,
   pendingTradesCount = 0,
+  onOpenPhone,
+  scrapbookCount = 0,
+  incomingCall = null,
+  unreadCallsCount = 0,
+  onAnswerIncomingCall,
+  onDeclineIncomingCall,
 }: GameHUDProps) {
   const t = UI_TEXT[lang];
   const fx = getFeatureText(lang);
+  const pt = getPhoneText(lang);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [chatInput, setChatInput] = useState('');
@@ -716,6 +731,42 @@ export function GameHUD({
                         {funDailyReadyCount}
                       </span>
                     )}
+                  </button>
+                )}
+                {onOpenPhone && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onOpenPhone();
+                    }}
+                    aria-label={`${pt.phoneTitle} (P)`}
+                    title={`${pt.phoneBtn} (P)`}
+                    data-testid="hud-phone-btn"
+                    className={`relative wood-button-primary p-1 sm:px-2.5 sm:py-1.5 rounded text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                      incomingCall
+                        ? 'ring-2 ring-[#4ade80] animate-pulse'
+                        : 'ring-1 ring-[#86efac]/70'
+                    }`}
+                  >
+                    {incomingCall ? (
+                      <PhoneIncoming className="w-3.5 h-3.5 text-[#4ade80]" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5 text-[#86efac]" />
+                    )}
+                    <span className="hidden sm:inline">{pt.phoneBtn}</span>
+                    {(incomingCall || unreadCallsCount > 0) ? (
+                      <span
+                        data-testid="hud-phone-call-badge"
+                        className="px-1 min-w-[15px] h-4 rounded-full bg-[#ef4444] text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center"
+                      >
+                        {incomingCall ? '!' : unreadCallsCount}
+                      </span>
+                    ) : scrapbookCount > 0 ? (
+                      <span className="hidden md:inline px-1 min-w-[14px] h-4 rounded-full bg-[#0284c7] text-white text-[10px] font-mono-tabular font-bold flex items-center justify-center">
+                        {scrapbookCount}
+                      </span>
+                    ) : null}
                   </button>
                 )}
                 {onDash && (
@@ -1341,6 +1392,71 @@ export function GameHUD({
               className="text-[11px] sm:text-xs font-semibold text-[#fdf3dc] leading-snug text-center sm:text-start"
             >
               {blindCaption || t.blindModeOn}
+            </div>
+          </div>
+        )}
+
+        {/* Incoming Villager Phone Call Notification Popup */}
+        {incomingCall && (
+          <div
+            key={incomingCall.id}
+            data-testid="incoming-call-popup"
+            dir={lang === 'ar' ? 'rtl' : 'ltr'}
+            role="status"
+            aria-live="polite"
+            className="self-center pointer-events-auto animate-banner-pop rounded-2xl bg-gradient-to-r from-[#064e3b] via-[#065f46] to-[#064e3b] border-2 border-[#4ade80] px-3.5 sm:px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3.5 max-w-[min(94vw,30rem)] shadow-[0_12px_32px_rgba(16,185,129,0.4)]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div
+                className="w-10 h-10 rounded-full flex items-center justify-center text-xl border-2 animate-pulse shrink-0 shadow"
+                style={{
+                  backgroundColor: VILLAGER_PROFILES[incomingCall.villagerId].colorHex,
+                  borderColor: VILLAGER_PROFILES[incomingCall.villagerId].ringHex,
+                }}
+              >
+                {VILLAGER_PROFILES[incomingCall.villagerId].avatarEmoji}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <PhoneIncoming className="w-3.5 h-3.5 text-[#4ade80] animate-bounce shrink-0" />
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-[#bbf7d0]">
+                    {pt.incomingCallBadge}
+                  </span>
+                </div>
+                <div className="font-display font-bold text-sm text-white truncate">
+                  {VILLAGER_PROFILES[incomingCall.villagerId].name[lang === 'ar' ? 'ar' : 'en']}
+                </div>
+                <div className="text-[11px] text-[#d1fae5] truncate">
+                  {VILLAGER_PROFILES[incomingCall.villagerId].role[lang === 'ar' ? 'ar' : 'en']}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0 ms-auto">
+              <button
+                type="button"
+                data-testid="incoming-call-answer-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onAnswerIncomingCall?.(incomingCall.id);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-[#22c55e] hover:bg-[#16a34a] text-[#052e16] text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap"
+              >
+                <PhoneCall className="w-3.5 h-3.5" />
+                <span>{pt.answerCallBtn}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="incoming-call-decline-btn"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onDeclineIncomingCall?.(incomingCall.id);
+                }}
+                aria-label={pt.declineCallBtn}
+                className="px-2.5 py-1.5 rounded-xl bg-[#ef4444] hover:bg-[#dc2626] text-white text-xs font-bold flex items-center gap-1 cursor-pointer shadow whitespace-nowrap"
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{pt.declineCallBtn}</span>
+              </button>
             </div>
           </div>
         )}

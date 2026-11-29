@@ -1,6 +1,8 @@
 import type {
+  ButterflyEntity,
   CookedDishId,
   DaySummary,
+  ExpansionZoneId,
   FarmChicken,
   FarmerStyle,
   FutureDispatch,
@@ -17,6 +19,16 @@ import type {
   WeatherType,
   WildlifeEntity,
 } from './types.ts';
+
+export interface MapPingEvent {
+  id: string;
+  tx: number;
+  ty: number;
+  actorId: string;
+  actorName: string;
+  colorIndex: number;
+  expiresAtMs: number;
+}
 
 export type CoopChallengeKind = 'harvest' | 'water' | 'defend';
 
@@ -163,6 +175,9 @@ export interface FxPayload {
   dmg?: number;
   daySummary?: DaySummary;
   messageFrom2040?: FutureDispatch | null;
+  giantHarvest?: boolean;
+  hybridBonus?: boolean;
+  bossRepelled?: boolean;
 }
 
 export type ClientToServerMessage =
@@ -231,6 +246,13 @@ export type ClientToServerMessage =
   | { type: 'action:spin_wheel'; rewardIndex: number }
   | { type: 'action:answer_quiz'; choiceIndex: number }
   | { type: 'action:catch_firefly'; id: number }
+  | { type: 'action:catch_butterfly'; id: number }
+  | { type: 'action:map_ping'; tx: number; ty: number }
+  | { type: 'action:chest_deposit'; itemId: ItemId; qty: number }
+  | { type: 'action:chest_withdraw'; itemId: ItemId; qty: number }
+  | { type: 'action:expand_land'; zone: ExpansionZoneId }
+  | { type: 'action:upgrade_house' }
+  | { type: 'action:merchant_buy'; dealIndex: number }
   | { type: 'action:sleep_vote'; ready: boolean }
   | { type: 'action:chat'; text: string }
   | { type: 'voice:state'; enabled: boolean; muted: boolean; speaking?: boolean }
@@ -284,8 +306,10 @@ export type ServerToClientMessage =
       sheep: LivestockEntity[];
       dog: LivestockEntity | null;
       cat?: LivestockEntity | null;
+      butterflies?: ButterflyEntity[];
       realmCreatures?: RealmCreatureEntity[];
     }
+  | { type: 'coop:ping'; ping: MapPingEvent }
   | { type: 'fx:event'; fx: FxPayload }
   | { type: 'chat:message'; message: ChatMessage }
   | {

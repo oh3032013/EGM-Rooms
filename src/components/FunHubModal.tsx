@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Palette,
   PawPrint,
+  Smartphone,
   Sparkles,
   X,
   Zap,
@@ -49,6 +50,7 @@ interface FunHubModalProps {
   };
   onStartRush: () => void;
   onTakeSnapshot: () => boolean;
+  onOpenPhoneAlbum?: () => void;
   onClose: () => void;
 }
 
@@ -68,6 +70,7 @@ export function FunHubModal({
   onAnswerQuiz,
   onStartRush,
   onTakeSnapshot,
+  onOpenPhoneAlbum,
   onClose,
 }: FunHubModalProps) {
   const sLang = resolveStoryLang(lang);
@@ -449,13 +452,23 @@ export function FunHubModal({
                     <span>
                       {photoSaved
                         ? isAr
-                          ? 'تم حفظ البطاقة البريدية!'
-                          : 'Postcard Downloaded!'
+                          ? 'تم حفظ البطاقة والألبوم!'
+                          : 'Saved to Album & Downloaded!'
                         : isAr
                         ? 'التقط صورة للمزرعة (0)'
                         : 'Capture Snapshot (Key 0)'}
                     </span>
                   </button>
+                  {onOpenPhoneAlbum && (
+                    <button
+                      type="button"
+                      onClick={onOpenPhoneAlbum}
+                      className="mt-2 w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-white/85 hover:bg-[#e0f2fe] border border-[#0284c7]/60 text-xs font-bold text-[#0c4a6e] cursor-pointer flex items-center justify-center gap-1.5"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-[#0284c7]" />
+                      <span>{isAr ? 'فتح ألبوم الصور في الهاتف' : 'Open Phone Photo Album'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -782,6 +795,9 @@ export function FunHubModal({
                   </div>
                   <div className="bg-white/75 rounded-lg px-2 py-1.5 border border-[#c9a574]">
                     <span className="font-mono-tabular font-bold text-[#9a3412]">U</span> · {isAr ? 'المرح' : 'Fun Hub'}
+                  </div>
+                  <div className="bg-white/75 rounded-lg px-2 py-1.5 border border-[#c9a574]">
+                    <span className="font-mono-tabular font-bold text-[#9a3412]">P</span> · {isAr ? 'الهاتف الذكي' : 'EcoPhone'}
                   </div>
                   <div className="bg-white/75 rounded-lg px-2 py-1.5 border border-[#c9a574]">
                     <span className="font-mono-tabular font-bold text-[#9a3412]">0</span> · {isAr ? 'تصوير' : 'Snapshot'}

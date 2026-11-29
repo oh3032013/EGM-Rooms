@@ -665,6 +665,70 @@ export function ItemIcon({ id, className = 'w-6 h-6' }: { id: ItemId; className?
           <rect x="8" y="7" width="8" height="3" fill="#fef3c7" />
         </svg>
       );
+    case 'grain_mill':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="6" y="10" width="12" height="11" rx="1" fill="#8d5a32" stroke="#4a2b13" strokeWidth="1.2" />
+          <rect x="8" y="6" width="8" height="5" fill="#b45309" />
+          <rect x="10" y="14" width="4" height="7" fill="#5c361a" />
+          <path d="M5 4L19 16M19 4L5 16" stroke="#fef3c7" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="12" cy="10" r="2" fill="#f59e0b" />
+        </svg>
+      );
+    case 'juice_press':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="6" y="11" width="12" height="10" rx="1" fill="#7c4a21" stroke="#3f230d" strokeWidth="1.2" />
+          <rect x="11" y="4" width="2" height="7" fill="#cbd5e1" />
+          <rect x="7" y="4" width="10" height="2.5" rx="1" fill="#475569" />
+          <rect x="8" y="13" width="8" height="5" fill="#f97316" />
+          <rect x="16" y="16" width="4" height="3" fill="#fb923c" />
+        </svg>
+      );
+    case 'thorn_hedge':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="4" y="8" width="16" height="12" rx="3" fill="#166534" stroke="#14532d" strokeWidth="1.2" />
+          <rect x="6" y="10" width="5" height="4" fill="#22c55e" />
+          <rect x="13" y="12" width="5" height="4" fill="#22c55e" />
+          <path d="M5 9L3 6M12 8L12 4M19 9L21 6M6 16L3 18M18 16L21 18" stroke="#fde047" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'sonic_repeller':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="10" y="11" width="4" height="10" fill="#475569" />
+          <rect x="7" y="18" width="10" height="3" rx="1" fill="#334155" />
+          <circle cx="12" cy="9" r="4" fill="#0ea5e9" stroke="#e0f2fe" strokeWidth="1.4" />
+          <path d="M5 7a9 9 0 0 0 0 6M19 7a9 9 0 0 1 0 6" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'community_chest':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="4" y="8" width="16" height="12" rx="2" fill="#92400e" stroke="#451a03" strokeWidth="1.3" />
+          <rect x="4" y="7" width="16" height="5" rx="2" fill="#b45309" />
+          <rect x="4" y="12" width="16" height="2" fill="#fbbf24" />
+          <rect x="10" y="11" width="4" height="5" rx="0.5" fill="#fde047" />
+        </svg>
+      );
+    case 'fresh_bread':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="4" y="10" width="16" height="9" rx="4" fill="#d97706" stroke="#78350f" strokeWidth="1.2" />
+          <rect x="6" y="9" width="12" height="5" rx="2" fill="#f59e0b" />
+          <path d="M8 10l2 3M12 10l2 3M16 10l1.5 2.5" stroke="#fef3c7" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'fruit_juice':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="13" y="3" width="2" height="5" fill="#22c55e" />
+          <rect x="7" y="8" width="10" height="12" rx="2" fill="#fb923c" stroke="#fed7aa" strokeWidth="1.3" />
+          <rect x="8" y="8" width="8" height="3" fill="#fef08a" />
+          <circle cx="15" cy="8" r="2.2" fill="#ef4444" />
+        </svg>
+      );
   }
 }
 

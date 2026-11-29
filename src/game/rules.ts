@@ -12,15 +12,18 @@ import {
   DAY_START_MINUTES,
   DOG_PRICE,
   DRIP_WATER_SAVED_PER_TILE,
+  EXPANSION_DEED_COSTS,
   FARMHOUSE_DOOR,
   FARMHOUSE_POS,
   FISHING_COOLDOWN_MS,
   FRUIT_TREES,
+  GIANT_ELIGIBLE_CROPS,
   GREENHOUSE_HALF_EXTENT,
   GRID_HEIGHT,
   GRID_WIDTH,
   HOMESTEAD_PORTAL_POS,
   HOMESTEAD_STRANGE_ZONE_POS,
+  HOUSE_UPGRADE_COSTS,
   ITEMS,
   LADYBUG_RADIUS,
   LITERS_PER_WATERING,
@@ -45,8 +48,11 @@ import {
   SHEEP_PRICE,
   SHIPPING_BIN_POS,
   SHOP_STALL_POS,
+  SONIC_REPELLER_RADIUS,
   SPRINKLER_RADIUS,
   SUNSET_START_MINUTES,
+  THORN_HEDGE_THORN_DAMAGE,
+  TRAVELING_MERCHANT_POS,
   WELL_POS,
   WINDMILL_DAILY_GOLD,
   WISHING_FOUNTAIN_COST,
@@ -59,11 +65,13 @@ import {
 } from './funFeatures.ts';
 import type {
   BadgeId,
+  ButterflyEntity,
   CookedDishId,
   CropType,
   DailyOrder,
   DaySummary,
   EcoScoreBreakdown,
+  ExpansionZoneId,
   FarmChicken,
   FarmTile,
   FireflyEntity,
@@ -86,6 +94,7 @@ import type {
   Season,
   TimePhase,
   ToolType,
+  TravelingMerchantDeal,
   WeatherType,
   WildlifeEntity,
 } from './types.ts';
@@ -393,6 +402,11 @@ export function createInitialFarmState(seed = 42): GameWorldState {
     dailyTreasure: rollDailyNatureTreasure(tiles, 'Spring', rand),
     mysteryChest: rollDailyMysteryChest(tiles, 'homestead', rand),
     fireflies: [],
+    butterflies: [],
+    houseLevel: 1,
+    unlockedExpansions: [],
+    sharedChest: {},
+    merchantDeals: isTravelingMerchantDay(1) ? rollMerchantDeals(1, 'Spring', rand) : [],
     luckySpinUsedToday: false,
     ecoQuizAnsweredToday: false,
     rushUsedToday: false,
@@ -435,6 +449,12 @@ export function createInitialFarmState(seed = 42): GameWorldState {
       quizzesSolved: 0,
       wheelSpins: 0,
       rushCompleted: 0,
+      giantCropsHarvested: 0,
+      bossesRepelled: 0,
+      butterfliesCaught: 0,
+      breadMade: 0,
+      juiceMade: 0,
+      merchantBuys: 0,
     },
     claimedMissions: [],
     rotationYieldProgress: 0,
@@ -633,6 +653,9 @@ export interface ActionFeedback {
   goldenPearl?: boolean;
   wishOutcome?: string;
   bonusTileAction?: boolean;
+  giantHarvest?: boolean;
+  hybridBonus?: boolean;
+  bossRepelled?: boolean;
 }
 
 export function isProtectedByScarecrow(state: GameWorldState, x: number, y: number): boolean {
@@ -968,7 +991,13 @@ export function performTileAction(
       }
       state.player.stamina = Math.max(0, state.player.stamina - 1);
       const harvestedType = tile.crop.type;
-      addInventoryItem(state, harvestedType, 1);
+      const isGiant = Boolean(tile.crop.giantCrop);
+      const hadHybridMark = Boolean(tile.crop.hybridBoosted);
+      const harvestQty = isGiant ? 3 : 1;
+      addInventoryItem(state, harvestedType, harvestQty);
+      if (isGiant) {
+        state.stats.giantCropsHarvested = (state.stats.giantCropsHarvested ?? 0) + 1;
+      }
 
       let rotationBoosted = false;
       let goldDelta = 0;
@@ -991,6 +1020,33 @@ export function performTileAction(
         } else {
           state.rotationYieldProgress = nextProgress;
         }
+      }
+
+      // Companion hybrid spark bonus: bean<->wheat or lavender<->sunflower adjacent
+      const companionMap: Partial<Record<CropType, CropType>> = {
+        bean: 'wheat',
+        wheat: 'bean',
+        lavender: 'sunflower',
+        sunflower: 'lavender',
+      };
+      const neededCompanion = companionMap[harvestedType];
+      const hasAdjacentCompanion =
+        neededCompanion !== undefined &&
+        [
+          [tileX - 1, tileY],
+          [tileX + 1, tileY],
+          [tileX, tileY - 1],
+          [tileX, tileY + 1],
+        ].some(([nx, ny]) => {
+          const nt = getTile(state, nx, ny);
+          return nt?.crop && !nt.crop.withered && nt.crop.type === neededCompanion;
+        });
+      const hybridBonus = hadHybridMark || hasAdjacentCompanion;
+      if (hybridBonus) {
+        goldDelta += 25;
+        state.player.gold += 25;
+        state.stats.totalGoldEarned += 25;
+        addInventoryItem(state, def.seedId, 1);
       }
 
       // Harvest combo streak (consecutive harvests within 5 seconds)
@@ -1021,14 +1077,14 @@ export function performTileAction(
         goldenBonus = true;
       }
 
-      // 25% chance for bonus seed drop on harvest (50% with Sensor or Sunflower)
+      // Giant crop guarantees bonus seed drop; otherwise 25% / 50% chance
       const mod = isCoveredBySensor(state, tileX, tileY) || harvestedType === 'sunflower' ? 2 : 4;
-      if ((tileX + tileY + state.day) % mod === 0) {
+      if (isGiant || (tileX + tileY + state.day) % mod === 0) {
         addInventoryItem(state, def.seedId, 1);
       }
       tile.crop = null;
-      state.stats.cropsHarvested += 1;
-      const leveledUpTo = grantXp(state, 15);
+      state.stats.cropsHarvested += harvestQty;
+      const leveledUpTo = grantXp(state, isGiant ? 40 : 15);
       const totalGoldDelta = goldDelta + comboGold;
       return {
         performed: true,
@@ -1038,11 +1094,17 @@ export function performTileAction(
         cropHarvested: harvestedType,
         rotationBoosted,
         goldenBonus: goldenBonus || undefined,
+        giantHarvest: isGiant || undefined,
+        hybridBonus: hybridBonus || undefined,
         comboCount,
         comboGold: comboGold || undefined,
         goldDelta: totalGoldDelta || undefined,
         leveledUpTo,
-        message: goldenBonus
+        message: isGiant
+          ? `Giant Harvest! +${harvestQty} ${def.name}!`
+          : hybridBonus
+          ? `Hybrid Spark! +${harvestQty} ${def.name} (+25g & Seed)!`
+          : goldenBonus
           ? `+2 ${def.name} (Pollinated!)`
           : rotationBoosted
           ? `+1 ${def.name} (+20%)`
@@ -1295,6 +1357,79 @@ export function performTileAction(
       tileY,
       wishOutcome: 'open_kitchen',
       message: 'Opened Homestead Kitchen!',
+    };
+  }
+
+  if (tile.structure?.type === 'community_chest') {
+    return {
+      performed: true,
+      kind: 'artisan',
+      tileX,
+      tileY,
+      wishOutcome: 'open_chest',
+      message: 'Opened Community Barn Chest!',
+    };
+  }
+
+  if (tile.structure?.type === 'grain_mill') {
+    const grain: ItemId | null =
+      (state.inventory.wheat ?? 0) >= 1
+        ? 'wheat'
+        : (state.inventory.corn ?? 0) >= 1
+        ? 'corn'
+        : null;
+    if (grain) {
+      consumeInventoryItem(state, grain, 1);
+      addInventoryItem(state, 'fresh_bread', 1);
+      state.stats.artisanProduced = (state.stats.artisanProduced ?? 0) + 1;
+      state.stats.breadMade = (state.stats.breadMade ?? 0) + 1;
+      const leveledUpTo = grantXp(state, 12);
+      return {
+        performed: true,
+        kind: 'artisan',
+        tileX,
+        tileY,
+        wishOutcome: 'fresh_bread',
+        leveledUpTo,
+        message: 'Milled 1 Fresh Farmhouse Bread!',
+      };
+    }
+    return {
+      performed: false,
+      kind: 'error',
+      message: 'Need 1 Wheat or Corn to mill Bread',
+    };
+  }
+
+  if (tile.structure?.type === 'juice_press') {
+    const fruit: ItemId | null =
+      (state.inventory.apple ?? 0) >= 1
+        ? 'apple'
+        : (state.inventory.date_fruit ?? 0) >= 1
+        ? 'date_fruit'
+        : (state.inventory.strawberry ?? 0) >= 1
+        ? 'strawberry'
+        : null;
+    if (fruit) {
+      consumeInventoryItem(state, fruit, 1);
+      addInventoryItem(state, 'fruit_juice', 1);
+      state.stats.artisanProduced = (state.stats.artisanProduced ?? 0) + 1;
+      state.stats.juiceMade = (state.stats.juiceMade ?? 0) + 1;
+      const leveledUpTo = grantXp(state, 12);
+      return {
+        performed: true,
+        kind: 'artisan',
+        tileX,
+        tileY,
+        wishOutcome: 'fruit_juice',
+        leveledUpTo,
+        message: 'Pressed 1 Refreshing Fruit Juice!',
+      };
+    }
+    return {
+      performed: false,
+      kind: 'error',
+      message: 'Need 1 Apple, Date, or Strawberry to press Juice',
     };
   }
 
@@ -1677,6 +1812,8 @@ export function performTileAction(
 
       // Check if wildlife is near the target tile to repel!
       let hitWildlife = false;
+      let bossRepelled = false;
+      let goldDelta = 0;
       let leveledUpTo: number | undefined;
       for (const w of state.wildlife) {
         if (w.state === 'ko' || w.state === 'fleeing') continue;
@@ -1689,18 +1826,40 @@ export function performTileAction(
             w.state = 'ko';
             w.stateTimer = 0.45;
             state.stats.wildlifeRepelled += 1;
-            state.player.gold += w.kind === 'boar' ? 20 : 10;
-            state.stats.totalGoldEarned += w.kind === 'boar' ? 20 : 10;
-            leveledUpTo = grantXp(state, 20) ?? leveledUpTo;
+            if (w.isBoss) {
+              bossRepelled = true;
+              state.stats.bossesRepelled = (state.stats.bossesRepelled ?? 0) + 1;
+              goldDelta += 85;
+              state.player.gold += 85;
+              state.stats.totalGoldEarned += 85;
+              const rareSeed: ItemId = state.day % 2 === 0 ? 'watermelon_seed' : 'pumpkin_seed';
+              addInventoryItem(state, rareSeed, 1);
+              leveledUpTo = grantXp(state, 50) ?? leveledUpTo;
+            } else {
+              const reward = w.kind === 'boar' ? 20 : 10;
+              goldDelta += reward;
+              state.player.gold += reward;
+              state.stats.totalGoldEarned += reward;
+              leveledUpTo = grantXp(state, 20) ?? leveledUpTo;
+            }
           } else {
             w.state = 'fleeing';
-            w.stateTimer = 1.6;
+            w.stateTimer = w.isBoss ? 1.0 : 1.6;
           }
         }
       }
       if (hitWildlife) {
         state.player.stamina -= cost;
-        return { performed: true, kind: 'defend', tileX, tileY, leveledUpTo, message: 'Repelled wildlife!' };
+        return {
+          performed: true,
+          kind: 'defend',
+          tileX,
+          tileY,
+          goldDelta: goldDelta || undefined,
+          bossRepelled: bossRepelled || undefined,
+          leveledUpTo,
+          message: bossRepelled ? 'Repelled Full Moon Boss Boar (+85g)!' : 'Repelled wildlife!',
+        };
       }
 
       if (tile.obstacle) {
@@ -2303,11 +2462,70 @@ export function advanceDay(
   state.dailyTreasure = rollDailyNatureTreasure(state.tiles, newSeason, rng);
   state.mysteryChest = rollDailyMysteryChest(state.tiles, state.activeRealm ?? 'homestead', rng);
   state.fireflies = [];
+  state.butterflies = [];
+  state.merchantDeals = isTravelingMerchantDay(state.day)
+    ? rollMerchantDeals(state.day, newSeason, rng)
+    : [];
   state.luckySpinUsedToday = false;
   state.ecoQuizAnsweredToday = false;
   state.rushUsedToday = false;
   state.timeMinutes = DAY_START_MINUTES;
   state.wildlife = [];
+
+  // Hybrid Companion Crop marking & Giant Crop 2x2 fusion check after overnight growth
+  let giantCropsFormed = 0;
+  for (const tile of state.tiles) {
+    if (!tile.crop || tile.crop.withered) continue;
+    const tType = tile.crop.type;
+    const comp =
+      tType === 'bean'
+        ? 'wheat'
+        : tType === 'wheat'
+        ? 'bean'
+        : tType === 'lavender'
+        ? 'sunflower'
+        : tType === 'sunflower'
+        ? 'lavender'
+        : null;
+    if (comp) {
+      const adj = [
+        getTile(state, tile.x - 1, tile.y),
+        getTile(state, tile.x + 1, tile.y),
+        getTile(state, tile.x, tile.y - 1),
+        getTile(state, tile.x, tile.y + 1),
+      ];
+      if (adj.some((a) => a?.crop && !a.crop.withered && a.crop.type === comp)) {
+        tile.crop.hybridBoosted = true;
+      }
+    }
+  }
+  for (let y = 0; y < state.height - 1; y++) {
+    for (let x = 0; x < state.width - 1; x++) {
+      const t00 = getTile(state, x, y);
+      const t10 = getTile(state, x + 1, y);
+      const t01 = getTile(state, x, y + 1);
+      const t11 = getTile(state, x + 1, y + 1);
+      if (!t00?.crop || !t10?.crop || !t01?.crop || !t11?.crop) continue;
+      if (t00.crop.withered || t10.crop.withered || t01.crop.withered || t11.crop.withered) continue;
+      const cType = t00.crop.type;
+      if (!GIANT_ELIGIBLE_CROPS.includes(cType)) continue;
+      if (t10.crop.type !== cType || t01.crop.type !== cType || t11.crop.type !== cType) continue;
+      if (t00.crop.giantCrop || t10.crop.giantCrop || t01.crop.giantCrop || t11.crop.giantCrop) continue;
+      const reqDays = CROPS[cType].daysToGrow;
+      if (
+        t00.crop.growthDays >= reqDays &&
+        t10.crop.growthDays >= reqDays &&
+        t01.crop.growthDays >= reqDays &&
+        t11.crop.growthDays >= reqDays
+      ) {
+        t00.crop.giantCrop = true;
+        t10.crop.giantCrop = true;
+        t01.crop.giantCrop = true;
+        t11.crop.giantCrop = true;
+        giantCropsFormed += 1;
+      }
+    }
+  }
 
   // Also keep cached Homestead crops & fruit trees growing overnight if player slept while away in another realm
   if ((state.activeRealm ?? 'homestead') !== 'homestead' && state.realmCaches?.homestead) {
@@ -2450,11 +2668,13 @@ export function advanceDay(
     state.stats.honeyCollected = (state.stats.honeyCollected ?? 0) + honeyCollected;
   }
 
-  // Artisan Machines overnight processing (Cheese Press, Berry Jam Maker, Butter Churn, Tea Kettle) + Windmill income
+  // Artisan Machines overnight processing (Cheese Press, Jam Maker, Butter Churn, Tea Kettle, Grain Mill, Juice Press) + Windmill income
   let cheeseMade = 0;
   let jamMade = 0;
   let butterMade = 0;
   let teaMade = 0;
+  let breadMade = 0;
+  let juiceMade = 0;
   let windmillGold = 0;
   let windyWindmillBonus = 0;
   const starWindmillBonus = hasRelic(state, 'star_chalice')
@@ -2492,6 +2712,36 @@ export function advanceDay(
         teaMade += 1;
         state.stats.artisanProduced = (state.stats.artisanProduced ?? 0) + 1;
         state.stats.teaBrewed = (state.stats.teaBrewed ?? 0) + 1;
+      }
+    } else if (tile.structure?.type === 'grain_mill') {
+      const grain: ItemId | null =
+        (state.inventory.wheat ?? 0) >= 1
+          ? 'wheat'
+          : (state.inventory.corn ?? 0) >= 1
+          ? 'corn'
+          : null;
+      if (grain) {
+        consumeInventoryItem(state, grain, 1);
+        addInventoryItem(state, 'fresh_bread', 1);
+        breadMade += 1;
+        state.stats.artisanProduced = (state.stats.artisanProduced ?? 0) + 1;
+        state.stats.breadMade = (state.stats.breadMade ?? 0) + 1;
+      }
+    } else if (tile.structure?.type === 'juice_press') {
+      const fruit: ItemId | null =
+        (state.inventory.apple ?? 0) >= 1
+          ? 'apple'
+          : (state.inventory.date_fruit ?? 0) >= 1
+          ? 'date_fruit'
+          : (state.inventory.strawberry ?? 0) >= 1
+          ? 'strawberry'
+          : null;
+      if (fruit) {
+        consumeInventoryItem(state, fruit, 1);
+        addInventoryItem(state, 'fruit_juice', 1);
+        juiceMade += 1;
+        state.stats.artisanProduced = (state.stats.artisanProduced ?? 0) + 1;
+        state.stats.juiceMade = (state.stats.juiceMade ?? 0) + 1;
       }
     } else if (tile.structure?.type === 'windmill') {
       const base = WINDMILL_DAILY_GOLD + starWindmillBonus;
@@ -2556,19 +2806,26 @@ export function advanceDay(
   state.harvestCombo = 0;
   state.lastHarvestMs = 0;
 
-  // Restore player stamina & partial health
+  // Restore player stamina & health (Farmhouse Lv3 grants full health heal!)
   state.player.stamina = state.player.maxStamina;
-  state.player.health = Math.min(state.player.maxHealth, state.player.health + 35);
+  state.player.health =
+    (state.houseLevel ?? 1) >= 3
+      ? state.player.maxHealth
+      : Math.min(state.player.maxHealth, state.player.health + 35);
 
   const stationActive = hasNasaStation(state);
   const soilMoisturePct = computeSoilMoisturePct(state);
   const tempC = computeTemperatureC(state);
   const messageFrom2040 = getMessageFrom2040ForDay(state.day);
+  const merchantInTown = (state.merchantDeals?.length ?? 0) > 0;
+  const fullMoonBoss = isFullMoonNight(state);
 
   const notes: string[] = [];
   if (cropsGrown > 0) notes.push(`${cropsGrown} crop${cropsGrown > 1 ? 's' : ''} grew`);
+  if (giantCropsFormed > 0) notes.push(`${giantCropsFormed} Giant Crop formed!`);
   if (fruitsGrown > 0) notes.push(`${fruitsGrown} orchard tree fruited`);
   if (rainbowActive) notes.push('Rainbow morning!');
+  if (merchantInTown) notes.push('Traveling Merchant in town!');
   if (mistHydrated > 0) notes.push(`Morning mist hydrated ${mistHydrated} tiles`);
   if (sprinklerWatered > 0) notes.push(`${sprinklerWatered} sprinkler-watered`);
   if (dripWatered > 0) notes.push(`${dripWatered} drip-irrigated (-${waterSavedLiters}L saved)`);
@@ -2581,6 +2838,8 @@ export function advanceDay(
   if (butterMade > 0) notes.push(`+${butterMade} farm butter`);
   if (jamMade > 0) notes.push(`+${jamMade} berry jam`);
   if (teaMade > 0) notes.push(`+${teaMade} herbal tea`);
+  if (breadMade > 0) notes.push(`+${breadMade} fresh bread`);
+  if (juiceMade > 0) notes.push(`+${juiceMade} fruit juice`);
   if (totalWindmill > 0) notes.push(`+${totalWindmill}g windmill income`);
   if (meteorBonusGold > 0) notes.push(`+${meteorBonusGold}g meteor starlight`);
   if (ecoDividendGold > 0) notes.push(`+${ecoDividendGold}g Eco Dividend`);
@@ -2611,6 +2870,11 @@ export function advanceDay(
     butterMade,
     jamMade,
     teaMade,
+    breadMade,
+    juiceMade,
+    giantCropsFormed,
+    fullMoonBoss,
+    merchantInTown,
     windmillGold: totalWindmill,
     windyWindmillBonus,
     meteorBonusGold,
@@ -3228,13 +3492,24 @@ export function claimMissionReward(
 
 let nextWildlifeId = 1;
 
+export function isFullMoonNight(state: GameWorldState): boolean {
+  return (state.activeRealm ?? 'homestead') === 'homestead' && getDayOfSeason(state.day) === DAYS_PER_SEASON - 1;
+}
+
 export function spawnNightWildlife(
   state: GameWorldState,
   rng: () => number = Math.random
 ): WildlifeEntity | null {
   if (state.activeRealm === 'sky_sanctuary') return null;
-  if (state.wildlife.length >= 4 + Math.floor(state.day / 4)) return null;
-  const kind = rng() < 0.62 ? 'rabbit' : 'boar';
+  const fullMoon = isFullMoonNight(state);
+  const maxActive = (fullMoon ? 6 : 4) + Math.floor(state.day / 4);
+  if (state.wildlife.length >= maxActive) return null;
+
+  const hasActiveBoss = state.wildlife.some(
+    (w) => w.isBoss && w.state !== 'ko' && w.state !== 'fleeing'
+  );
+  const spawnBoss = fullMoon && !hasActiveBoss;
+  const kind = spawnBoss ? 'boar' : rng() < (fullMoon ? 0.52 : 0.62) ? 'rabbit' : 'boar';
 
   // Pick a random edge inside forest border
   const edge = Math.floor(rng() * 4);
@@ -3254,6 +3529,7 @@ export function spawnNightWildlife(
     y = 8 + Math.floor(rng() * (state.height - 10)) + 0.5;
   }
 
+  const baseHp = spawnBoss ? 8 : kind === 'boar' ? 3 : 1;
   const entity: WildlifeEntity = {
     id: nextWildlifeId++,
     kind,
@@ -3261,8 +3537,9 @@ export function spawnNightWildlife(
     y,
     vx: 0,
     vy: 0,
-    hp: kind === 'boar' ? 3 : 1,
-    maxHp: kind === 'boar' ? 3 : 1,
+    hp: baseHp,
+    maxHp: baseHp,
+    isBoss: spawnBoss || undefined,
     state: 'approaching',
     stateTimer: 0,
     targetTileX: null,
@@ -3310,9 +3587,22 @@ export function stepWildlife(
         w.x > state.width - 1.2 ||
         w.y > state.height - 1.2
       ) {
-        state.wildlife.splice(i, 1);
+        if (!w.isBoss) {
+          state.wildlife.splice(i, 1);
+        } else if (w.stateTimer <= 0) {
+          w.state = 'approaching';
+        }
       }
       continue;
+    }
+
+    // Sonic Repeller pulses: repels rabbits & normal boars; pushes Boss Boar back gently
+    if (isCoveredByStructureRadius(state, Math.floor(w.x), Math.floor(w.y), 'sonic_repeller', SONIC_REPELLER_RADIUS)) {
+      if (!w.isBoss) {
+        w.state = 'fleeing';
+        w.stateTimer = w.kind === 'rabbit' ? 1.6 : 1.25;
+        continue;
+      }
     }
 
     // Repelled by Scarecrow
@@ -3335,8 +3625,9 @@ export function stepWildlife(
           const dx = state.player.x - w.x;
           const dy = state.player.y - w.y;
           const len = Math.hypot(dx, dy) || 1;
-          w.vx = (dx / len) * 5.6;
-          w.vy = (dy / len) * 5.6;
+          const chargeSpeed = w.isBoss ? 6.1 : 5.6;
+          w.vx = (dx / len) * chargeSpeed;
+          w.vy = (dy / len) * chargeSpeed;
         }
         continue;
       }
@@ -3347,9 +3638,20 @@ export function stepWildlife(
         const ntx = Math.floor(nx);
         const nty = Math.floor(ny);
         const targetTile = getTile(state, ntx, nty);
-        if (targetTile?.structure && targetTile.structure.type === 'fence') {
+        if (targetTile?.structure && (targetTile.structure.type === 'fence' || targetTile.structure.type === 'thorn_hedge')) {
+          const isThorn = targetTile.structure.type === 'thorn_hedge';
           targetTile.structure.hp -= 1;
           if (targetTile.structure.hp <= 0) targetTile.structure = null;
+          if (isThorn) {
+            w.hp -= THORN_HEDGE_THORN_DAMAGE;
+            w.hitFlashTimer = 0.16;
+            if (w.hp <= 0) {
+              w.state = 'ko';
+              w.stateTimer = 0.45;
+              state.stats.wildlifeRepelled += 1;
+              continue;
+            }
+          }
           w.state = 'approaching';
           w.stateTimer = 0;
           continue;
@@ -3359,9 +3661,10 @@ export function stepWildlife(
           w.y = ny;
         }
         if (Math.hypot(state.player.x - w.x, state.player.y - w.y) < 0.72) {
-          state.player.health = Math.max(0, state.player.health - 12);
+          const hurtDmg = w.isBoss ? 18 : 12;
+          state.player.health = Math.max(0, state.player.health - hurtDmg);
           state.player.hitFlashTimer = 0.25;
-          onPlayerHurt?.(12);
+          onPlayerHurt?.(hurtDmg);
           w.state = 'fleeing';
           w.stateTimer = 0.9;
           continue;
@@ -3373,7 +3676,7 @@ export function stepWildlife(
       }
       if (distToPlayer < 3.6) {
         w.state = 'windup';
-        w.stateTimer = 0.65; // clear 0.65s windup telegraph
+        w.stateTimer = w.isBoss ? 0.55 : 0.65;
         w.facingX = state.player.x >= w.x ? 1 : -1;
         continue;
       }
@@ -3423,21 +3726,33 @@ export function stepWildlife(
       }
     } else {
       w.state = 'approaching';
-      const speed = w.kind === 'rabbit' ? 2.1 : 1.45;
+      const thornNear = isCoveredByStructureRadius(state, Math.floor(w.x), Math.floor(w.y), 'thorn_hedge', 1.4);
+      const speedMul = thornNear ? 0.55 : 1;
+      const speed = (w.kind === 'rabbit' ? 2.1 : w.isBoss ? 1.65 : 1.45) * speedMul;
       const stepX = (dx / dist) * speed * dt;
       const stepY = (dy / dist) * speed * dt;
       const nextX = w.x + stepX;
       const nextY = w.y + stepY;
       const tileAtNext = getTile(state, Math.floor(nextX), Math.floor(nextY));
 
-      if (tileAtNext?.structure && tileAtNext.structure.type === 'fence') {
-        if (w.kind === 'boar') {
+      if (tileAtNext?.structure && (tileAtNext.structure.type === 'fence' || tileAtNext.structure.type === 'thorn_hedge')) {
+        const isThorn = tileAtNext.structure.type === 'thorn_hedge';
+        if (w.kind === 'boar' || isThorn) {
           w.stateTimer += dt;
           if (w.stateTimer >= 1.8) {
             w.stateTimer = 0;
             tileAtNext.structure.hp -= 1;
             if (tileAtNext.structure.hp <= 0) {
               tileAtNext.structure = null;
+            }
+            if (isThorn) {
+              w.hp -= THORN_HEDGE_THORN_DAMAGE;
+              w.hitFlashTimer = 0.16;
+              if (w.hp <= 0) {
+                w.state = 'ko';
+                w.stateTimer = 0.45;
+                state.stats.wildlifeRepelled += 1;
+              }
             }
           }
         } else {
@@ -4276,4 +4591,325 @@ export function renameFarmPet(
   state.petNames[kind] = clean;
   return { ok: true, name: clean };
 }
+
+export function isTravelingMerchantDay(day: number): boolean {
+  return day > 0 && day % 3 === 2;
+}
+
+export function isNearTravelingMerchant(state: GameWorldState): boolean {
+  if ((state.activeRealm ?? 'homestead') !== 'homestead') return false;
+  if (!state.merchantDeals || state.merchantDeals.length === 0) return false;
+  return (
+    Math.hypot(
+      state.player.x - TRAVELING_MERCHANT_POS.x,
+      state.player.y - TRAVELING_MERCHANT_POS.y
+    ) <= 2.3
+  );
+}
+
+export function rollMerchantDeals(
+  day: number,
+  season: Season,
+  rng: () => number = Math.random
+): TravelingMerchantDeal[] {
+  const seedPool: ItemId[] =
+    season === 'Spring'
+      ? ['strawberry_seed', 'lavender_seed', 'apple_sapling']
+      : season === 'Summer'
+      ? ['watermelon_seed', 'sunflower_seed', 'apple_sapling']
+      : season === 'Autumn'
+      ? ['pumpkin_seed', 'chili_seed', 'palm_sapling']
+      : ['potato_seed', 'pumpkin_seed', 'palm_sapling'];
+  const pick1 = seedPool[Math.floor(rng() * seedPool.length) % seedPool.length] ?? 'strawberry_seed';
+  const orig1 = (ITEMS[pick1].buyPrice ?? 40) * 3;
+  const item2: ItemId = day % 2 === 0 ? 'bio_mulch' : 'fertilizer';
+  const orig2 = (ITEMS[item2].buyPrice ?? 20) * 4;
+  const item3: ItemId = day % 2 === 0 ? 'sonic_repeller' : 'thorn_hedge';
+  const qty3 = day % 2 === 0 ? 1 : 3;
+  const orig3 = (ITEMS[item3].buyPrice ?? 35) * qty3;
+  const deals: TravelingMerchantDeal[] = [
+    {
+      itemId: pick1,
+      qty: 3,
+      price: Math.max(25, Math.round(orig1 * 0.72)),
+      originalPrice: orig1,
+      bought: false,
+    },
+    {
+      itemId: item2,
+      qty: 4,
+      price: day % 2 === 0 ? 48 : 38,
+      originalPrice: orig2,
+      bought: false,
+    },
+    {
+      itemId: item3,
+      qty: qty3,
+      price: day % 2 === 0 ? 85 : 55,
+      originalPrice: orig3,
+      bought: false,
+    },
+  ];
+  return deals;
+}
+
+export function buyMerchantDeal(
+  state: GameWorldState,
+  dealIndex: number
+): { ok: boolean; message: string; itemId?: ItemId; qty?: number } {
+  if (!state.merchantDeals || !state.merchantDeals[dealIndex]) {
+    return { ok: false, message: 'No deal available' };
+  }
+  const deal = state.merchantDeals[dealIndex];
+  if (deal.bought) {
+    return { ok: false, message: 'Already bought this deal' };
+  }
+  if (state.player.gold < deal.price) {
+    return { ok: false, message: 'Not enough Gold' };
+  }
+  state.player.gold -= deal.price;
+  deal.bought = true;
+  addInventoryItem(state, deal.itemId, deal.qty);
+  state.stats.merchantBuys = (state.stats.merchantBuys ?? 0) + 1;
+  return {
+    ok: true,
+    itemId: deal.itemId,
+    qty: deal.qty,
+    message: `Merchant Deal: +${deal.qty} ${ITEMS[deal.itemId]?.name ?? deal.itemId}!`,
+  };
+}
+
+export function upgradeFarmhouse(state: GameWorldState): {
+  ok: boolean;
+  newLevel?: 2 | 3;
+  message: string;
+} {
+  const cur = state.houseLevel ?? 1;
+  if (cur >= 3) {
+    return { ok: false, message: 'Farmhouse is already Lv.3 Master Villa' };
+  }
+  const next: 2 | 3 = cur === 1 ? 2 : 3;
+  const cost = HOUSE_UPGRADE_COSTS[next];
+  if (state.player.gold < cost) {
+    return { ok: false, message: `Need ${cost}g to upgrade Farmhouse` };
+  }
+  state.player.gold -= cost;
+  state.houseLevel = next;
+  const stamGain = next === 2 ? 20 : 25;
+  const hpGain = next === 2 ? 15 : 20;
+  state.player.maxStamina += stamGain;
+  state.player.maxHealth += hpGain;
+  state.player.stamina = state.player.maxStamina;
+  state.player.health = state.player.maxHealth;
+  return {
+    ok: true,
+    newLevel: next,
+    message: `Farmhouse upgraded to Lv.${next} (+${stamGain} Stam, +${hpGain} HP)!`,
+  };
+}
+
+export function unlockLandExpansion(
+  state: GameWorldState,
+  zone: ExpansionZoneId
+): { ok: boolean; zone: ExpansionZoneId; message: string } {
+  const cost = EXPANSION_DEED_COSTS[zone];
+  if (!cost) return { ok: false, zone, message: 'Unknown expansion' };
+  if (!Array.isArray(state.unlockedExpansions)) state.unlockedExpansions = [];
+  if (state.unlockedExpansions.includes(zone)) {
+    return { ok: false, zone, message: 'Expansion already unlocked' };
+  }
+  if (state.player.gold < cost) {
+    return { ok: false, zone, message: `Need ${cost}g for ${zone} deed` };
+  }
+  state.player.gold -= cost;
+  state.unlockedExpansions.push(zone);
+
+  const homeTiles =
+    (state.activeRealm ?? 'homestead') === 'homestead'
+      ? state.tiles
+      : state.realmCaches?.homestead?.tiles ?? state.tiles;
+
+  for (const t of homeTiles) {
+    const inEast = zone === 'east' && t.x >= 21 && t.x <= 26 && t.y >= 8 && t.y <= 13;
+    const inSouth =
+      zone === 'south' &&
+      ((t.x >= 2 && t.x <= 4 && t.y >= 9 && t.y <= 18) ||
+        (t.x >= 5 && t.x <= 21 && t.y === 18));
+    if ((inEast || inSouth) && t.terrain === 'grass') {
+      t.tillable = true;
+      t.obstacle = null;
+    }
+  }
+
+  return {
+    ok: true,
+    zone,
+    message:
+      zone === 'east'
+        ? 'Unlocked East Meadow Expansion (+36 plots)!'
+        : 'Unlocked South Grove Expansion (+41 plots)!',
+  };
+}
+
+export function depositToSharedChest(
+  state: GameWorldState,
+  itemId: ItemId,
+  quantity = 1
+): { ok: boolean; message: string } {
+  const def = ITEMS[itemId];
+  if (!def || def.category === 'tool') {
+    return { ok: false, message: 'Cannot store tools in Barn Chest' };
+  }
+  const qty = Math.floor(quantity);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    return { ok: false, message: 'Invalid quantity' };
+  }
+  const owned = state.inventory[itemId] ?? 0;
+  const moveQty = Math.min(owned, qty);
+  if (moveQty <= 0) {
+    return { ok: false, message: 'None in backpack' };
+  }
+  consumeInventoryItem(state, itemId, moveQty);
+  if (!state.sharedChest) state.sharedChest = {};
+  state.sharedChest[itemId] = (state.sharedChest[itemId] ?? 0) + moveQty;
+  return { ok: true, message: `Stored ${moveQty}x ${def.name} in Barn Chest` };
+}
+
+export function withdrawFromSharedChest(
+  state: GameWorldState,
+  itemId: ItemId,
+  quantity = 1
+): { ok: boolean; message: string } {
+  const def = ITEMS[itemId];
+  if (!def || def.category === 'tool') {
+    return { ok: false, message: 'Invalid chest item' };
+  }
+  const qty = Math.floor(quantity);
+  if (!Number.isFinite(qty) || qty <= 0) {
+    return { ok: false, message: 'Invalid quantity' };
+  }
+  if (!state.sharedChest) state.sharedChest = {};
+  const inChest = state.sharedChest[itemId] ?? 0;
+  const moveQty = Math.min(inChest, qty);
+  if (moveQty <= 0) {
+    return { ok: false, message: 'Not in Barn Chest' };
+  }
+  const rem = inChest - moveQty;
+  if (rem <= 0) {
+    delete state.sharedChest[itemId];
+  } else {
+    state.sharedChest[itemId] = rem;
+  }
+  addInventoryItem(state, itemId, moveQty);
+  return { ok: true, message: `Took ${moveQty}x ${def.name} from Barn Chest` };
+}
+
+let nextButterflyId = 1;
+
+export function syncDayButterflies(
+  state: GameWorldState,
+  rand: () => number = Math.random
+): void {
+  if (!Array.isArray(state.butterflies)) state.butterflies = [];
+  const realm = state.activeRealm ?? 'homestead';
+  const activeTime =
+    state.timeMinutes < SUNSET_START_MINUTES &&
+    (state.weather === 'Clear' || state.weather === 'Mist' || state.weather === 'Windy' || realm === 'sky_sanctuary');
+  if (!activeTime) {
+    state.butterflies = [];
+    return;
+  }
+  if (state.butterflies.length >= 4) return;
+  const candidates = state.tiles.filter(
+    (t) =>
+      (t.terrain === 'grass' || t.structure?.type === 'flowerbed' || t.crop) &&
+      t.terrain !== 'water' &&
+      t.terrain !== 'forest_edge'
+  );
+  if (candidates.length === 0) return;
+  const pick = candidates[Math.floor(rand() * candidates.length) % candidates.length];
+  const palette = ['#f472b6', '#fbbf24', '#38bdf8', '#c084fc'];
+  const color = palette[nextButterflyId % palette.length];
+  state.butterflies.push({
+    id: nextButterflyId++,
+    x: pick.x + 0.5,
+    y: pick.y + 0.5,
+    vx: (rand() - 0.5) * 0.9,
+    vy: (rand() - 0.5) * 0.9,
+    phase: rand() * Math.PI * 2,
+    color,
+  });
+}
+
+export function stepButterflies(state: GameWorldState, dt: number): void {
+  if (!Array.isArray(state.butterflies) || state.butterflies.length === 0) return;
+  for (const b of state.butterflies) {
+    b.phase += dt * 7.5;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    if (b.x < 1.5 || b.x > state.width - 1.5) b.vx *= -1;
+    if (b.y < 1.5 || b.y > state.height - 1.5) b.vy *= -1;
+    b.x = Math.max(1.2, Math.min(state.width - 1.2, b.x));
+    b.y = Math.max(1.2, Math.min(state.height - 1.2, b.y));
+  }
+}
+
+export function catchNearbyButterfly(
+  state: GameWorldState,
+  maxDist = 1.05
+): {
+  caught: boolean;
+  x: number;
+  y: number;
+  color: string;
+  goldDelta: number;
+  boostedCrop: boolean;
+  leveledUpTo?: number;
+} {
+  if (!Array.isArray(state.butterflies) || state.butterflies.length === 0) {
+    return { caught: false, x: 0, y: 0, color: '#fbbf24', goldDelta: 0, boostedCrop: false };
+  }
+  const idx = state.butterflies.findIndex(
+    (b) => Math.hypot(state.player.x - b.x, state.player.y - b.y) <= maxDist
+  );
+  if (idx === -1) {
+    return { caught: false, x: 0, y: 0, color: '#fbbf24', goldDelta: 0, boostedCrop: false };
+  }
+  const [fly] = state.butterflies.splice(idx, 1);
+  const goldDelta = 10;
+  state.player.gold += goldDelta;
+  state.stats.totalGoldEarned += goldDelta;
+  state.stats.butterfliesCaught = (state.stats.butterfliesCaught ?? 0) + 1;
+
+  // Pollinate nearest unripe growing crop (+1 growth day!)
+  let nearestTile: FarmTile | null = null;
+  let nearestDist = Infinity;
+  for (const t of state.tiles) {
+    if (!t.crop || t.crop.withered) continue;
+    const def = CROPS[t.crop.type];
+    if (t.crop.growthDays >= def.daysToGrow) continue;
+    const d = Math.hypot(t.x + 0.5 - fly.x, t.y + 0.5 - fly.y);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestTile = t;
+    }
+  }
+  let boostedCrop = false;
+  if (nearestTile?.crop) {
+    const def = CROPS[nearestTile.crop.type];
+    nearestTile.crop.growthDays = Math.min(def.daysToGrow, nearestTile.crop.growthDays + 1);
+    boostedCrop = true;
+  }
+  const leveledUpTo = grantXp(state, 12);
+  return {
+    caught: true,
+    x: fly.x,
+    y: fly.y,
+    color: fly.color,
+    goldDelta,
+    boostedCrop,
+    leveledUpTo,
+  };
+}
+
 

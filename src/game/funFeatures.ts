@@ -1,4 +1,4 @@
-import type { FarmerHatId, FarmerOutfitId, FarmerStyle, ItemId } from './types';
+import type { FarmerHatId, FarmerOutfitId, FarmerStyle, ItemId, RealmId, Season, WeatherType } from './types';
 
 export interface FarmerOutfitDef {
   id: FarmerOutfitId;
@@ -431,3 +431,583 @@ export function captureFarmSnapshot(
     return false;
   }
 }
+
+export interface ScrapbookPhoto {
+  id: string;
+  createdAtMs: number;
+  day: number;
+  seasonLabel: string;
+  weatherLabel: string;
+  realmLabel: string;
+  restorationPct: number;
+  ecoScore: number;
+  caption: string;
+  dataUrl: string;
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export const SCRAPBOOK_STORAGE_KEY = 'ecogrow_scrapbook_photos_v1';
+export const MAX_SCRAPBOOK_PHOTOS = 12;
+const MAX_CAPTION_LEN = 72;
+const MAX_DATA_URL_LEN = 320_000;
+
+export function sanitizePhotoCaption(raw: string): string {
+  return String(raw ?? '')
+    .replace(/[<>"'`\\/\x00-\x1F\x7F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_CAPTION_LEN);
+}
+
+export function isSafeImageDataUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  if (url.length < 30 || url.length > MAX_DATA_URL_LEN) return false;
+  return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(url);
+}
+
+function normalizeScrapbookEntry(raw: unknown): ScrapbookPhoto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== 'string' || !r.id || r.id.length > 64) return null;
+  if (!isSafeImageDataUrl(r.dataUrl)) return null;
+  const day = typeof r.day === 'number' && Number.isFinite(r.day) && r.day >= 1 ? Math.floor(r.day) : 1;
+  const createdAtMs =
+    typeof r.createdAtMs === 'number' && Number.isFinite(r.createdAtMs) && r.createdAtMs > 0
+      ? Math.floor(r.createdAtMs)
+      : Date.now();
+  return {
+    id: r.id,
+    createdAtMs,
+    day,
+    seasonLabel: sanitizePhotoCaption(String(r.seasonLabel ?? 'Spring')).slice(0, 28) || 'Spring',
+    weatherLabel: sanitizePhotoCaption(String(r.weatherLabel ?? 'Sunny')).slice(0, 28) || 'Sunny',
+    realmLabel: sanitizePhotoCaption(String(r.realmLabel ?? 'Homestead')).slice(0, 40) || 'Homestead',
+    restorationPct:
+      typeof r.restorationPct === 'number' && Number.isFinite(r.restorationPct)
+        ? Math.max(0, Math.min(100, Math.round(r.restorationPct)))
+        : 0,
+    ecoScore:
+      typeof r.ecoScore === 'number' && Number.isFinite(r.ecoScore)
+        ? Math.max(0, Math.min(100, Math.round(r.ecoScore)))
+        : 0,
+    caption: sanitizePhotoCaption(String(r.caption ?? '')),
+    dataUrl: r.dataUrl,
+  };
+}
+
+function resolveStorage(customStorage?: StorageLike | null): StorageLike | null {
+  if (customStorage) return customStorage;
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function loadScrapbookPhotos(customStorage?: StorageLike | null): ScrapbookPhoto[] {
+  const store = resolveStorage(customStorage);
+  if (!store) return [];
+  try {
+    const raw = store.getItem(SCRAPBOOK_STORAGE_KEY);
+    if (!raw || raw.length > 4_000_000) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const clean: ScrapbookPhoto[] = [];
+    for (const entry of parsed) {
+      const normalized = normalizeScrapbookEntry(entry);
+      if (normalized) clean.push(normalized);
+      if (clean.length >= MAX_SCRAPBOOK_PHOTOS) break;
+    }
+    return clean;
+  } catch {
+    return [];
+  }
+}
+
+export function saveScrapbookPhotos(
+  photos: ScrapbookPhoto[],
+  customStorage?: StorageLike | null
+): ScrapbookPhoto[] {
+  const capped = photos
+    .map((p) => normalizeScrapbookEntry(p))
+    .filter((p): p is ScrapbookPhoto => Boolean(p))
+    .slice(0, MAX_SCRAPBOOK_PHOTOS);
+
+  const store = resolveStorage(customStorage);
+  if (!store) return capped;
+
+  let working = [...capped];
+  while (working.length >= 0) {
+    try {
+      store.setItem(SCRAPBOOK_STORAGE_KEY, JSON.stringify(working));
+      return working;
+    } catch {
+      if (working.length === 0) break;
+      working = working.slice(0, working.length - 1);
+    }
+  }
+  return working;
+}
+
+export function addScrapbookPhotoToAlbum(
+  existing: ScrapbookPhoto[],
+  photo: ScrapbookPhoto,
+  customStorage?: StorageLike | null
+): ScrapbookPhoto[] {
+  const normalized = normalizeScrapbookEntry(photo);
+  if (!normalized) return existing;
+  const next = [normalized, ...existing.filter((p) => p.id !== normalized.id)].slice(
+    0,
+    MAX_SCRAPBOOK_PHOTOS
+  );
+  return saveScrapbookPhotos(next, customStorage);
+}
+
+export function deleteScrapbookPhotoFromAlbum(
+  existing: ScrapbookPhoto[],
+  id: string,
+  customStorage?: StorageLike | null
+): ScrapbookPhoto[] {
+  const next = existing.filter((p) => p.id !== id);
+  return saveScrapbookPhotos(next, customStorage);
+}
+
+export function updateScrapbookPhotoCaptionInAlbum(
+  existing: ScrapbookPhoto[],
+  id: string,
+  caption: string,
+  customStorage?: StorageLike | null
+): ScrapbookPhoto[] {
+  const cleanCaption = sanitizePhotoCaption(caption);
+  const next = existing.map((p) => (p.id === id ? { ...p, caption: cleanCaption } : p));
+  return saveScrapbookPhotos(next, customStorage);
+}
+
+export function captureScrapbookPhoto(
+  sourceCanvas: HTMLCanvasElement | null,
+  meta: {
+    day: number;
+    seasonLabel: string;
+    weatherLabel: string;
+    realmLabel: string;
+    restorationPct: number;
+    ecoScore: number;
+    lang: 'ar' | 'en';
+    caption?: string;
+  }
+): ScrapbookPhoto | null {
+  if (!sourceCanvas || typeof document === 'undefined') return null;
+  try {
+    const srcW = Math.max(1, sourceCanvas.width);
+    const srcH = Math.max(1, sourceCanvas.height);
+    const targetInnerW = Math.min(540, srcW);
+    const targetInnerH = Math.max(180, Math.round((targetInnerW * srcH) / srcW));
+    const pad = 16;
+    const footerH = 54;
+
+    const out = document.createElement('canvas');
+    out.width = targetInnerW + pad * 2;
+    out.height = targetInnerH + pad * 2 + footerH;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.fillStyle = '#fdf3dc';
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.strokeStyle = '#8b5e34';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(2.5, 2.5, out.width - 5, out.height - 5);
+
+    ctx.drawImage(sourceCanvas, pad, pad, targetInnerW, targetInnerH);
+    ctx.strokeStyle = '#3d2817';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad, pad, targetInnerW, targetInnerH);
+
+    ctx.fillStyle = '#2c1e14';
+    ctx.font = 'bold 16px "Pixelify Sans", "Cairo", sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    const titleText = `EcoGrow · ${sanitizePhotoCaption(meta.realmLabel)}`;
+    const subText =
+      meta.lang === 'ar'
+        ? `اليوم ${meta.day} (${meta.seasonLabel}) · ${meta.weatherLabel} · استصلاح ${Math.round(meta.restorationPct)}%`
+        : `Day ${meta.day} (${meta.seasonLabel}) · ${meta.weatherLabel} · ${Math.round(meta.restorationPct)}% Restored`;
+
+    ctx.fillText(titleText, pad + 4, targetInnerH + pad + 20);
+    ctx.fillStyle = '#694d36';
+    ctx.font = '600 12px "Plus Jakarta Sans", "Cairo", sans-serif';
+    ctx.fillText(subText, pad + 4, targetInnerH + pad + 40);
+
+    let dataUrl = out.toDataURL('image/jpeg', 0.84);
+    if (!isSafeImageDataUrl(dataUrl)) {
+      dataUrl = out.toDataURL('image/png');
+    }
+    if (!isSafeImageDataUrl(dataUrl)) {
+      return null;
+    }
+
+    return {
+      id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      createdAtMs: Date.now(),
+      day: Math.max(1, Math.floor(meta.day)),
+      seasonLabel: sanitizePhotoCaption(meta.seasonLabel) || 'Spring',
+      weatherLabel: sanitizePhotoCaption(meta.weatherLabel) || 'Sunny',
+      realmLabel: sanitizePhotoCaption(meta.realmLabel) || 'Homestead',
+      restorationPct: Math.max(0, Math.min(100, Math.round(meta.restorationPct))),
+      ecoScore: Math.max(0, Math.min(100, Math.round(meta.ecoScore))),
+      caption: sanitizePhotoCaption(meta.caption ?? ''),
+      dataUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function downloadScrapbookPhoto(photo: ScrapbookPhoto): boolean {
+  if (typeof document === 'undefined' || !isSafeImageDataUrl(photo.dataUrl)) return false;
+  try {
+    const ext = photo.dataUrl.startsWith('data:image/jpeg') ? 'jpg' : 'png';
+    const a = document.createElement('a');
+    a.href = photo.dataUrl;
+    a.download = `ecogrow-day-${photo.day}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export type VillagerId = 'maya' | 'merchant' | 'omar' | 'lyra' | 'tariq' | 'orion';
+export type VillagerCallStatus = 'ringing' | 'active' | 'answered' | 'missed';
+export type VillagerCallTopic = 'welcome' | 'weather' | 'pests' | 'market' | 'elder' | 'eco';
+
+export interface VillagerProfile {
+  id: VillagerId;
+  avatarEmoji: string;
+  colorHex: string;
+  ringHex: string;
+  unlockedRealm: RealmId;
+  name: { ar: string; en: string };
+  role: { ar: string; en: string };
+}
+
+export interface VillagerCallReward {
+  kind: 'gold' | 'stamina';
+  amount: number;
+}
+
+export interface VillagerCallEntry {
+  id: string;
+  villagerId: VillagerId;
+  status: VillagerCallStatus;
+  day: number;
+  timeLabel: string;
+  createdAtMs: number;
+  topic: VillagerCallTopic;
+  message: { ar: string; en: string };
+  replyOption: { ar: string; en: string };
+  replyAck: { ar: string; en: string };
+  replied?: boolean;
+  reward?: VillagerCallReward;
+  rewardClaimed?: boolean;
+}
+
+export const VILLAGER_ORDER: VillagerId[] = ['maya', 'merchant', 'omar', 'lyra', 'tariq', 'orion'];
+
+export const VILLAGER_PROFILES: Record<VillagerId, VillagerProfile> = {
+  maya: {
+    id: 'maya',
+    avatarEmoji: '🌿',
+    colorHex: '#15803d',
+    ringHex: '#4ade80',
+    unlockedRealm: 'homestead',
+    name: { ar: 'مايا البستانية', en: 'Maya the Botanist' },
+    role: { ar: 'خبيرة البذور والبيئة · وادي الأمل', en: 'Seed Botanist · Willowvale' },
+  },
+  merchant: {
+    id: 'merchant',
+    avatarEmoji: '🛒',
+    colorHex: '#b45309',
+    ringHex: '#fbbf24',
+    unlockedRealm: 'homestead',
+    name: { ar: 'تاجر الوادي', en: 'Valley Merchant' },
+    role: { ar: 'سوق القرية وطلبات الحصاد', en: 'Willowvale Market Outpost' },
+  },
+  omar: {
+    id: 'omar',
+    avatarEmoji: '🥖',
+    colorHex: '#c2410c',
+    ringHex: '#fdba74',
+    unlockedRealm: 'homestead',
+    name: { ar: 'الشيف عمر', en: 'Chef Omar' },
+    role: { ar: 'مخبز ومطبخ القرية الدافئ', en: 'Village Hearth & Bakery' },
+  },
+  lyra: {
+    id: 'lyra',
+    avatarEmoji: '🦊',
+    colorHex: '#047857',
+    ringHex: '#6ee7b7',
+    unlockedRealm: 'whispering_woods',
+    name: { ar: 'الحكيمة ليرا', en: 'Elder Lyra' },
+    role: { ar: 'حارسة جذور الغابة الهامسة', en: 'Keeper of Woodland Roots' },
+  },
+  tariq: {
+    id: 'tariq',
+    avatarEmoji: '💧',
+    colorHex: '#0369a1',
+    ringHex: '#7dd3fc',
+    unlockedRealm: 'crystal_oasis',
+    name: { ar: 'الحكيم طارق', en: 'Water-Sage Tariq' },
+    role: { ar: 'مرشد واحة الكريستال', en: 'Oasis Caravan Sage' },
+  },
+  orion: {
+    id: 'orion',
+    avatarEmoji: '✨',
+    colorHex: '#6d28d9',
+    ringHex: '#c4b5fd',
+    unlockedRealm: 'sky_sanctuary',
+    name: { ar: 'حارس النجوم أوريون', en: 'Star-Keeper Orion' },
+    role: { ar: 'قلعة السحاب الفلكية', en: 'Cloudweaver Citadel Keeper' },
+  },
+};
+
+export interface CreateIncomingCallContext {
+  day: number;
+  season: Season;
+  weather: WeatherType;
+  activeRealm?: RealmId;
+  unlockedRealms?: RealmId[];
+  pestsCount?: number;
+  restorationPct?: number;
+  marketSurgeCropName?: { ar: string; en: string };
+  timeLabel?: string;
+  preferredVillagerId?: VillagerId;
+  sequence?: number;
+}
+
+export const MAX_VILLAGER_CALLS = 14;
+
+export function createIncomingVillagerCall(ctx: CreateIncomingCallContext): VillagerCallEntry {
+  const day = Math.max(1, Math.floor(ctx.day || 1));
+  const unlocked = new Set<RealmId>(ctx.unlockedRealms?.length ? ctx.unlockedRealms : ['homestead']);
+  const pests = Math.max(0, Math.floor(ctx.pestsCount ?? 0));
+  const restoration = Math.max(0, Math.min(100, Math.round(ctx.restorationPct ?? 0)));
+  const seq = ctx.sequence ?? day;
+  const timeLabel = ctx.timeLabel || `D${day}`;
+
+  let villagerId: VillagerId = ctx.preferredVillagerId ?? 'maya';
+  let topic: VillagerCallTopic = 'eco';
+
+  if (!ctx.preferredVillagerId) {
+    if (pests > 0) {
+      villagerId = 'maya';
+      topic = 'pests';
+    } else if (ctx.weather === 'Drought' || ctx.weather === 'Heatwave' || ctx.weather === 'Meteor' || ctx.weather === 'Rainstorm') {
+      villagerId = unlocked.has('crystal_oasis') && ctx.weather !== 'Meteor' ? 'tariq' : 'maya';
+      topic = 'weather';
+    } else if (day === 1 && seq <= 1) {
+      villagerId = 'maya';
+      topic = 'welcome';
+    } else {
+      const pool: { id: VillagerId; topic: VillagerCallTopic }[] = [
+        { id: 'merchant', topic: 'market' },
+        { id: 'omar', topic: 'eco' },
+        { id: 'maya', topic: 'eco' },
+      ];
+      if (unlocked.has('whispering_woods')) pool.push({ id: 'lyra', topic: 'elder' });
+      if (unlocked.has('crystal_oasis')) pool.push({ id: 'tariq', topic: 'elder' });
+      if (unlocked.has('sky_sanctuary')) pool.push({ id: 'orion', topic: 'elder' });
+      const picked = pool[Math.abs(seq + day) % pool.length];
+      villagerId = picked.id;
+      topic = picked.topic;
+    }
+  } else {
+    if (villagerId === 'merchant') topic = 'market';
+    else if (villagerId === 'lyra' || villagerId === 'tariq' || villagerId === 'orion') topic = 'elder';
+    else if (pests > 0 && villagerId === 'maya') topic = 'pests';
+    else if (ctx.weather === 'Drought' || ctx.weather === 'Heatwave' || ctx.weather === 'Meteor') topic = 'weather';
+    else topic = 'eco';
+  }
+
+  let message: { ar: string; en: string };
+  let replyOption: { ar: string; en: string };
+  let replyAck: { ar: string; en: string };
+  let reward: VillagerCallReward | undefined;
+
+  if (topic === 'pests') {
+    message = {
+      ar: `أهلاً بك! لاحظنا وجود ${pests} من الآفات في حقولك. استخدم بخاخ النيم العضوي أو ابنِ بيت الدعسوقة لحماية المحاصيل ورفع نقاط البيئة!`,
+      en: `Heads up neighbor! We spotted ${pests} pest patch(es) near your fields. Use Neem Pest Spray or craft a Ladybug House to save your yield!`,
+    };
+    replyOption = { ar: 'شكراً مايا! سأفحص الحقول فوراً', en: 'Thanks Maya! Checking the fields now' };
+    replyAck = { ar: 'رائع! أرسلت لكِ دفعة نشاط لمساعدتك في التنظيف.', en: 'Awesome! Sent a quick energy boost for field patrol.' };
+    reward = { kind: 'stamina', amount: 12 };
+  } else if (topic === 'weather') {
+    if (ctx.weather === 'Meteor') {
+      message = {
+        ar: 'السماء تشتعل بزخات الشهب الليلة! افتح مرصد ناسا أو انتظر الصباح للعثور على شظايا النجوم النادرة.',
+        en: 'Meteor showers light up the sky! Check the NASA Observatory and watch your fields at dawn for rare astral shards.',
+      };
+      replyOption = { ar: 'مذهل! سأراقب السماء الليلة', en: 'Amazing! Keeping watch tonight' };
+      replyAck = { ar: 'بالتوفيق أيها المستكشف، إليك مكافأة بحث صغيرة.', en: 'Clear skies ahead—sent a small stargazer bonus!' };
+      reward = { kind: 'gold', amount: 18 };
+    } else if (ctx.weather === 'Drought' || ctx.weather === 'Heatwave') {
+      message = {
+        ar: 'تنبيه طقس حار وجفاف اليوم! تذكّر تغطية التربة بالمهاد الحيوي أو تشغيل المرشات الشمسية للحفاظ على رطوبة الجذور.',
+        en: 'Dry heatwave alert today! Spread Bio-Mulch or keep Solar Sprinklers stocked so your roots stay hydrated.',
+      };
+      replyOption = { ar: 'تم الاستلام، سأروي المحاصيل الآن', en: 'Copy that, watering crops now' };
+      replyAck = { ar: 'أرسلت لك ماءً بارداً وعصير عشب لاستعادة طاقتك!', en: 'Sent chilled herbal water to keep your energy high!' };
+      reward = { kind: 'stamina', amount: 15 };
+    } else {
+      message = {
+        ar: 'أمطار الخير تهطل على الوادي! خزانات المطر تمتلئ والمحاصيل تُروى تلقائياً—فرصة رائعة للصيد أو الطهي.',
+        en: 'Gentle rainstorms are watering your crops automatically! Great time to refill Rain Tanks, fish, or cook in the kitchen.',
+      };
+      replyOption = { ar: 'طقس جميل للمزرعة!', en: 'Lovely day for the homestead!' };
+      replyAck = { ar: 'أرسلت لك مكافأة بسيطة ليوم ممطر دافئ.', en: 'Sending a cozy rainy-day pouch of coins!' };
+      reward = { kind: 'gold', amount: 12 };
+    }
+  } else if (villagerId === 'merchant') {
+    const surgeEn = ctx.marketSurgeCropName?.en ?? 'fresh seasonal crops';
+    const surgeAr = ctx.marketSurgeCropName?.ar ?? 'المحاصيل الطازجة';
+    message = {
+      ar: `مرحباً من السوق! الطلب مرتفع اليوم على (${surgeAr}) بسعر +50% إضافي، ولا تنسَ طلب القرية اليومي لربح الذهب السريع!`,
+      en: `Market bell ringing! Today's +50% surge is ${surgeEn}, and our Daily Village Order board is ready for quick gold!`,
+    };
+    replyOption = { ar: 'سأمر بالمتجر ومعي الحصاد!', en: 'Bringing a harvest basket soon!' };
+    replyAck = { ar: 'أهلاً بك دائماً! تفضل عيّنة دعم للتوصيل السريع.', en: 'Always glad to trade—here is an advance courier tip!' };
+    reward = { kind: 'gold', amount: 15 };
+  } else if (villagerId === 'omar') {
+    message = {
+      ar: `صباح الخير يا بطل! رائحة الخبز والشاي العشبي تملأ المطبخ. جرب طهي وصفاتك لتجديد الطاقة ومضاعفة سرعتك في اليوم ${day}!`,
+      en: `Morning neighbor! Fresh hearth dishes like Tomato Soup and Berry Pie restore huge stamina on Day ${day}. Come try the kitchen!`,
+    };
+    replyOption = { ar: 'شهية جداً! سأزور المطبخ', en: 'Sounds delicious, heading to craft!' };
+    replyAck = { ar: 'تفضّل لقمة دافئة تمنحك نشاطاً فورياً!', en: 'Sent a warm hearth snack straight to you!' };
+    reward = { kind: 'stamina', amount: 15 };
+  } else if (villagerId === 'lyra') {
+    message = {
+      ar: 'أشجار الغابة الهامسة تهمس بالامتنان لجهودك! زُر قرية السنديان أو ضع خلايا نحل لمضاعفة التنوع البيئي.',
+      en: 'The ancient oaks of Whispering Woods greet you! Keep planting blossoms and placing Beehives to lift your biodiversity.',
+    };
+    replyOption = { ar: 'سأحافظ على توازن الغابة', en: 'Honored to protect the woods!' };
+    replyAck = { ar: 'بركة الغابة معكِ—طاقتكِ متجددة!', en: 'Woodland blessing renewed your vigor!' };
+    reward = { kind: 'stamina', amount: 18 };
+  } else if (villagerId === 'tariq') {
+    message = {
+      ar: 'قوافل الواحة تشيد بترشيدك للمياه! استخدام الري بالتنقيط وخزان المطر يحافظ على بريق واحة الكريستال.',
+      en: 'Mirage Caravan praises your smart irrigation! Drip lines and Rain Tanks keep Crystal Oasis shimmering.',
+    };
+    replyOption = { ar: 'تحياتي لقافلة الواحة!', en: 'Warm greetings to Mirage Caravan!' };
+    replyAck = { ar: 'هدية امتنان صغيرة من قافلة الكريستال.', en: 'A small crystal-coin gift from our caravan!' };
+    reward = { kind: 'gold', amount: 20 };
+  } else if (villagerId === 'orion') {
+    message = {
+      ar: `تحية من قلعة السحاب! نسبة إحياء أرضك بلغت ${restoration}%، وتوربينات الرياح تلتقط طاقة سماوية رائعة اليوم.`,
+      en: `Greetings from Cloudweaver Citadel! Your restoration is at ${restoration}%—solar gear and wind turbines shine bright up here.`,
+    };
+    replyOption = { ar: 'سنصل بالوادي لقمة الازدهار!', en: 'We will bring every realm to bloom!' };
+    replyAck = { ar: 'نثرت النجوم بعض الذهب في حقيبتك!', en: 'Starlight gifted a pouch of gold to your pack!' };
+    reward = { kind: 'gold', amount: 25 };
+  } else if (topic === 'welcome') {
+    message = {
+      ar: 'أهلاً بك في وادي الأمل! أنا جارتك مايا—سنتصل بك عبر EcoPhone لنشاركك أخبار السوق، تنبيهات الطقس، وهدايا القرية.',
+      en: "Welcome to Willowvale, farmer! I'm Maya—villagers will call your EcoPhone with weather alerts, market surges, and cozy gifts.",
+    };
+    replyOption = { ar: 'سعيد جداً بالتواصل مع القرية!', en: 'Glad to stay connected with the village!' };
+    replyAck = { ar: 'تفضّل هدية ترحيبية لبداية يومك الأول!', en: 'Here is a warm welcome gift to start Day 1!' };
+    reward = { kind: 'gold', amount: 15 };
+  } else {
+    message = {
+      ar: `يوم سعيد (${ctx.season})! استصلاح مزرعتك وصل إلى ${restoration}%—حافظ على سماد التربة والطاقة النظيفة لربح العائد البيئي كل صباح!`,
+      en: `Happy ${ctx.season}, neighbor! Homestead restoration is at ${restoration}%—keep building clean energy & eco-beds for morning dividends!`,
+    };
+    replyOption = { ar: 'شكراً على التشجيع يا مايا!', en: 'Appreciate the encouragement, Maya!' };
+    replyAck = { ar: 'معاً نجعل الوادي أكثر خضرة!', en: 'Together we make Willowvale greener—here is a boost!' };
+    reward = { kind: 'stamina', amount: 12 };
+  }
+
+  return {
+    id: `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    villagerId,
+    status: 'ringing',
+    day,
+    timeLabel,
+    createdAtMs: Date.now(),
+    topic,
+    message,
+    replyOption,
+    replyAck,
+    replied: false,
+    reward,
+    rewardClaimed: false,
+  };
+}
+
+export function upsertIncomingCall(
+  calls: VillagerCallEntry[],
+  newCall: VillagerCallEntry,
+  max = MAX_VILLAGER_CALLS
+): VillagerCallEntry[] {
+  const closedPrev = calls.map((c) =>
+    c.status === 'ringing' ? { ...c, status: 'missed' as const } : c.status === 'active' ? { ...c, status: 'answered' as const } : c
+  );
+  return [newCall, ...closedPrev].slice(0, max);
+}
+
+export function answerVillagerCall(
+  calls: VillagerCallEntry[],
+  callId: string
+): {
+  calls: VillagerCallEntry[];
+  answeredCall: VillagerCallEntry | null;
+  grantReward: VillagerCallReward | null;
+} {
+  let answeredCall: VillagerCallEntry | null = null;
+  let grantReward: VillagerCallReward | null = null;
+  const next = calls.map((c) => {
+    if (c.id !== callId) {
+      return c.status === 'active' ? { ...c, status: 'answered' as const } : c;
+    }
+    const shouldGrant = Boolean(c.reward && !c.rewardClaimed);
+    if (shouldGrant && c.reward) {
+      grantReward = c.reward;
+    }
+    const updated: VillagerCallEntry = {
+      ...c,
+      status: 'active',
+      rewardClaimed: c.reward ? true : c.rewardClaimed,
+    };
+    answeredCall = updated;
+    return updated;
+  });
+  return { calls: next, answeredCall, grantReward };
+}
+
+export function markCallReplied(calls: VillagerCallEntry[], callId: string): VillagerCallEntry[] {
+  return calls.map((c) => (c.id === callId ? { ...c, replied: true } : c));
+}
+
+export function endVillagerCall(calls: VillagerCallEntry[], callId: string): VillagerCallEntry[] {
+  return calls.map((c) =>
+    c.id === callId && (c.status === 'active' || c.status === 'ringing')
+      ? { ...c, status: 'answered' }
+      : c
+  );
+}
+
+export function missOrDeclineVillagerCall(calls: VillagerCallEntry[], callId: string): VillagerCallEntry[] {
+  return calls.map((c) => (c.id === callId && c.status === 'ringing' ? { ...c, status: 'missed' } : c));
+}
+
+export function getActiveRingingCall(calls: VillagerCallEntry[]): VillagerCallEntry | null {
+  return calls.find((c) => c.status === 'ringing') ?? null;
+}
+

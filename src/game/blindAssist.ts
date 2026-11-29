@@ -6,6 +6,7 @@ import {
   NIGHT_START_MINUTES,
   SHIPPING_BIN_POS,
   SHOP_STALL_POS,
+  TRAVELING_MERCHANT_POS,
   WELL_POS,
 } from './constants';
 import {
@@ -162,7 +163,11 @@ export function describeTileForBlind(
   );
   if (nearbyBeast) {
     const name =
-      nearbyBeast.kind === 'boar'
+      nearbyBeast.isBoss
+        ? lang === 'ar'
+          ? 'زعيم الخنازير البرية للقمر المكتمل! استخدم الفأس للدفاع'
+          : 'Full Moon Boss Boar nearby! Use axe to repel'
+        : nearbyBeast.kind === 'boar'
         ? lang === 'ar'
           ? 'خنزير بري متسلل! استخدم الفأس للدفاع'
           : 'Wild boar nearby! Use axe to repel'
@@ -170,6 +175,29 @@ export function describeTileForBlind(
         ? 'أرنب بري متسلل! استخدم الفأس لإبعاده'
         : 'Wild rabbit nearby! Use axe to repel';
     return { text: name, cue: 'danger' };
+  }
+
+  // Daytime pollinating butterflies
+  const nearbyButterfly = world.butterflies?.find(
+    (b) => Math.hypot(b.x - (tx + 0.5), b.y - (ty + 0.5)) <= 1.15
+  );
+  if (nearbyButterfly) {
+    return {
+      text: lang === 'ar' ? 'فراشة صباحية ملقّحة! اقترب لالتقاطها' : 'Morning pollinator butterfly nearby! Walk closer to catch',
+      cue: 'clear',
+    };
+  }
+
+  // Traveling Merchant wagon when in town
+  if (
+    (world.activeRealm ?? 'homestead') === 'homestead' &&
+    (world.merchantDeals?.length ?? 0) > 0 &&
+    Math.hypot(TRAVELING_MERCHANT_POS.x - (tx + 0.5), TRAVELING_MERCHANT_POS.y - (ty + 0.5)) <= 1.25
+  ) {
+    return {
+      text: lang === 'ar' ? 'عربة التاجر الجوّال — اضغط تفاعل لعروض اليوم النادرة' : 'Traveling Merchant wagon — press E for rare discounted deals',
+      cue: 'building',
+    };
   }
 
   const inHomestead = (world.activeRealm ?? 'homestead') === 'homestead';
@@ -343,6 +371,51 @@ export function describeTileForBlind(
         cue: 'building',
       };
     }
+    if (tile.structure.type === 'community_chest') {
+      return {
+        text:
+          lang === 'ar'
+            ? `${label} — اضغط استخدام لفتح الخزينة التعاونية`
+            : `${label} — press Use to open shared storage`,
+        cue: 'building',
+      };
+    }
+    if (tile.structure.type === 'grain_mill') {
+      return {
+        text:
+          lang === 'ar'
+            ? `${label} — اطحن القمح أو الذرة لخبز طازج`
+            : `${label} — mill wheat or corn into fresh bread`,
+        cue: 'building',
+      };
+    }
+    if (tile.structure.type === 'juice_press') {
+      return {
+        text:
+          lang === 'ar'
+            ? `${label} — اعصر الفواكه لعصير منعش`
+            : `${label} — press fruit into refreshing juice`,
+        cue: 'building',
+      };
+    }
+    if (tile.structure.type === 'thorn_hedge') {
+      return {
+        text:
+          lang === 'ar'
+            ? `${label} — يبطئ ويصيب المتسللين بالشوك`
+            : `${label} — slows and damages invading wildlife`,
+        cue: 'building',
+      };
+    }
+    if (tile.structure.type === 'sonic_repeller') {
+      return {
+        text:
+          lang === 'ar'
+            ? `${label} — يطرد الأرانب والخنازير تلقائياً بالموجات`
+            : `${label} — automatically repels nearby rabbits and boars`,
+        cue: 'building',
+      };
+    }
     return { text: label, cue: 'building' };
   }
 
@@ -380,6 +453,24 @@ export function describeTileForBlind(
     }
     const def = CROPS[tile.crop.type];
     if (tile.crop.growthDays >= def.daysToGrow) {
+      if (tile.crop.giantCrop) {
+        return {
+          text:
+            lang === 'ar'
+              ? `محصول ${cropName} عملاق! يمنح ٣ أضعاف الحصاد — اضغط استخدام`
+              : `Giant ${cropName} ready! Yields 3x harvest — press Space or Use`,
+          cue: 'crop_ripe',
+        };
+      }
+      if (tile.crop.hybridBoosted) {
+        return {
+          text:
+            lang === 'ar'
+              ? `${cropName} هجين ناضج (+٢٥ ذهب وبذرة)! اضغط استخدام`
+              : `Hybrid-boosted ${cropName} ready (+25g & seed)! Press Space or Use`,
+          cue: 'crop_ripe',
+        };
+      }
       return {
         text:
           lang === 'ar'

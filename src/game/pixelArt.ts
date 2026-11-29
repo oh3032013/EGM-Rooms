@@ -11,15 +11,18 @@ import {
   SENSOR_RADIUS,
   SHIPPING_BIN_POS,
   SHOP_STALL_POS,
+  SONIC_REPELLER_RADIUS,
   SPRINKLER_RADIUS,
   SUNSET_START_MINUTES,
   TILE_SIZE,
+  TRAVELING_MERCHANT_POS,
   WELL_POS,
 } from './constants';
 import { getSeason, getTile, getTimePhase, isSwiftBuffActive } from './rules';
 import { getFarmerOutfitColors } from './funFeatures';
-import { PLAYER_PALETTE, type RemotePlayerState, type VoicePeerState } from './multiplayer';
+import { PLAYER_PALETTE, type MapPingEvent, type RemotePlayerState, type VoicePeerState } from './multiplayer';
 import type {
+  ButterflyEntity,
   FarmChicken,
   FarmerStyle,
   FarmTile,
@@ -222,7 +225,8 @@ export function renderGameWorld(
   localPlayerMeta?: LocalPlayerRenderMeta,
   voiceStates?: Record<string, VoicePeerState>,
   activeEmotes?: Record<string, string>,
-  localEmote?: string
+  localEmote?: string,
+  mapPings?: MapPingEvent[]
 ): void {
   const season = getSeason(state.seasonIndex);
   const realm: RealmId = state.activeRealm ?? 'homestead';
@@ -363,7 +367,8 @@ export function renderGameWorld(
         selectedId === 'sensor' ||
         selectedId === 'compost' ||
         selectedId === 'beehive' ||
-        selectedId === 'ladybug_house'
+        selectedId === 'ladybug_house' ||
+        selectedId === 'sonic_repeller'
       ) {
         const radiusTiles =
           selectedId === 'scarecrow'
@@ -376,6 +381,8 @@ export function renderGameWorld(
             ? BEEHIVE_RADIUS
             : selectedId === 'ladybug_house'
             ? LADYBUG_RADIUS
+            : selectedId === 'sonic_repeller'
+            ? SONIC_REPELLER_RADIUS
             : COMPOST_RADIUS;
         const fillStyle =
           selectedId === 'sprinkler'
@@ -388,6 +395,8 @@ export function renderGameWorld(
             ? 'rgba(250, 204, 21, 0.15)'
             : selectedId === 'ladybug_house'
             ? 'rgba(244, 63, 94, 0.14)'
+            : selectedId === 'sonic_repeller'
+            ? 'rgba(56, 189, 248, 0.14)'
             : 'rgba(245, 210, 110, 0.12)';
         const strokeStyle =
           selectedId === 'sprinkler'
@@ -400,6 +409,8 @@ export function renderGameWorld(
             ? 'rgba(250, 204, 21, 0.7)'
             : selectedId === 'ladybug_house'
             ? 'rgba(244, 63, 94, 0.65)'
+            : selectedId === 'sonic_repeller'
+            ? 'rgba(56, 189, 248, 0.7)'
             : 'rgba(245, 210, 110, 0.55)';
         ctx.beginPath();
         ctx.arc(hx + TILE_SIZE / 2, hy + TILE_SIZE / 2, radiusTiles * TILE_SIZE, 0, Math.PI * 2);
@@ -421,7 +432,7 @@ export function renderGameWorld(
   if (realm === 'homestead') {
     drawList.push({
       sortY: (FARMHOUSE_POS.y + FARMHOUSE_POS.h) * TILE_SIZE,
-      draw: () => drawFarmhouse(ctx, pal, timePhase, elapsedSec),
+      draw: () => drawFarmhouse(ctx, pal, timePhase, elapsedSec, state.houseLevel ?? 1),
     });
     drawList.push({
       sortY: (SHOP_STALL_POS.y + SHOP_STALL_POS.h) * TILE_SIZE,
@@ -435,6 +446,12 @@ export function renderGameWorld(
       sortY: (SHIPPING_BIN_POS.y + 1) * TILE_SIZE,
       draw: () => drawShippingBin(ctx),
     });
+    if ((state.merchantDeals?.length ?? 0) > 0) {
+      drawList.push({
+        sortY: TRAVELING_MERCHANT_POS.y * TILE_SIZE + 4,
+        draw: () => drawTravelingMerchant(ctx, timePhase, elapsedSec),
+      });
+    }
   }
 
   // Tile contents (culled to camera viewport)
@@ -622,9 +639,12 @@ export function renderGameWorld(
     item.draw();
   }
 
-  // 4b. Glowing Night Fireflies
+  // 4b. Glowing Night Fireflies & Morning Butterflies
   for (const ff of state.fireflies ?? []) {
     drawFirefly(ctx, ff, elapsedSec);
+  }
+  for (const bf of state.butterflies ?? []) {
+    drawButterfly(ctx, bf, elapsedSec);
   }
 
   // 5. Particles
@@ -654,6 +674,11 @@ export function renderGameWorld(
     ctx.fillStyle = ft.color;
     ctx.fillText(ft.text, 0, 0);
     ctx.restore();
+  }
+
+  // 6b. Co-op Map Pings
+  if (mapPings && mapPings.length > 0) {
+    drawMapPings(ctx, mapPings, elapsedSec);
   }
 
   ctx.restore();
@@ -1047,7 +1072,8 @@ function drawFarmhouse(
   ctx: CanvasRenderingContext2D,
   pal: SeasonPalette,
   timePhase: string,
-  elapsedSec: number
+  elapsedSec: number,
+  houseLevel = 1
 ): void {
   const x = FARMHOUSE_POS.x * TILE_SIZE;
   const y = FARMHOUSE_POS.y * TILE_SIZE;
@@ -1059,9 +1085,9 @@ function drawFarmhouse(
   ctx.fillRect(x + 4, y + h - 4, w - 4, 10);
 
   // Stone foundation & timber walls
-  ctx.fillStyle = '#e8d5b5';
+  ctx.fillStyle = houseLevel >= 3 ? '#f5ead6' : '#e8d5b5';
   ctx.fillRect(x + 6, y + 36, w - 12, h - 38);
-  ctx.fillStyle = '#734b2e';
+  ctx.fillStyle = houseLevel >= 2 ? '#8c5a32' : '#734b2e';
   ctx.fillRect(x + 6, y + 36, 6, h - 38);
   ctx.fillRect(x + w - 12, y + 36, 6, h - 38);
   ctx.fillRect(x + 6, y + h - 8, w - 12, 8);
@@ -1073,18 +1099,37 @@ function drawFarmhouse(
   ctx.fillRect(x + w - 30, y - 10, 18, 4);
 
   // Cozy Pitched Roof
-  ctx.fillStyle = pal.roof;
+  ctx.fillStyle = houseLevel >= 3 ? '#9a3412' : pal.roof;
   ctx.fillRect(x + 2, y + 10, w - 4, 32);
-  ctx.fillStyle = pal.roofTrim;
+  ctx.fillStyle = houseLevel >= 3 ? '#f59e0b' : pal.roofTrim;
   ctx.fillRect(x + 8, y + 4, w - 16, 10);
   // Shingle lines
   ctx.fillStyle = 'rgba(0,0,0,0.16)';
   ctx.fillRect(x + 4, y + 20, w - 8, 2);
   ctx.fillRect(x + 4, y + 30, w - 8, 2);
 
-  // Door
+  // Lv.3 Solar Roof Panels & Gold Weathervane
+  if (houseLevel >= 3) {
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(x + 14, y + 15, 28, 14);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(x + 16, y + 17, 11, 10);
+    ctx.fillRect(x + 29, y + 17, 11, 10);
+    // Gold weathervane spire
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(x + Math.floor(w / 2) - 1, y - 8, 2, 12);
+    ctx.fillRect(x + Math.floor(w / 2) - 5, y - 4, 10, 2);
+  }
+
+  // Door & Lv.2 Timber Awning
   const doorX = x + 38;
   const doorY = y + h - 30;
+  if (houseLevel >= 2) {
+    ctx.fillStyle = '#92400e';
+    ctx.fillRect(doorX - 4, doorY - 8, 30, 8);
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(doorX - 2, doorY - 6, 26, 4);
+  }
   ctx.fillStyle = '#5c381f';
   ctx.fillRect(doorX, doorY, 22, 30);
   ctx.fillStyle = '#80502f';
@@ -1092,7 +1137,7 @@ function drawFarmhouse(
   ctx.fillStyle = '#f2c961';
   ctx.fillRect(doorX + 15, doorY + 14, 3, 3);
 
-  // Windows (glowing warm amber at Sunset & Night)
+  // Windows (glowing warm amber at Sunset & Night) + Lv.2 Window Flowerboxes
   const lit = timePhase !== 'Day';
   const flicker = lit && Math.sin(elapsedSec * 5) > -0.7 ? '#ffd666' : '#f2ad46';
   const winColor = lit ? flicker : '#6ea8c9';
@@ -1105,6 +1150,16 @@ function drawFarmhouse(
     ctx.fillStyle = '#54351e';
     ctx.fillRect(wx + 8, y + 54, 2, 14);
     ctx.fillRect(wx + 2, y + 60, 14, 2);
+    if (houseLevel >= 2) {
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(wx - 1, y + 70, 20, 4);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(wx + 1, y + 68, 16, 3);
+      ctx.fillStyle = '#f472b6';
+      ctx.fillRect(wx + 3, y + 67, 3, 2);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(wx + 11, y + 67, 3, 2);
+    }
   }
 }
 
@@ -1410,6 +1465,28 @@ function drawCrop(
     ctx.fillRect(px + 7, py + 13, 18, 13);
     ctx.fillStyle = def.accentColor;
     ctx.fillRect(px + 11, py + 14, 10, 10);
+  }
+
+  // Giant Crop golden crown & aura + Hybrid Companion spark
+  if (crop.giantCrop && !crop.withered) {
+    const pulse = 0.25 + Math.sin(elapsedSec * 5 + tile.x) * 0.1;
+    ctx.save();
+    ctx.fillStyle = `rgba(250, 204, 21, ${pulse.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(px + 16, py + 16, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(px + 11, py + 1, 10, 3);
+    ctx.fillRect(px + 11, py - 1, 2, 2);
+    ctx.fillRect(px + 15, py - 2, 2, 3);
+    ctx.fillRect(px + 19, py - 1, 2, 2);
+    ctx.restore();
+  } else if (crop.hybridBoosted && !crop.withered) {
+    const hy = Math.round(Math.sin(elapsedSec * 4 + tile.y) * 2);
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(px + 6, py + 8 + hy, 3, 3);
+    ctx.fillStyle = '#67e8f9';
+    ctx.fillRect(px + 23, py + 12 - hy, 3, 3);
   }
 
   // Ripe golden harvest sparkle (twinkling cross-star so ripe fields visibly gleam)
@@ -2047,6 +2124,107 @@ function drawStructure(
     ctx.fillRect(px + 14, py + 2, 4, 4);
     return;
   }
+
+  if (s.type === 'grain_mill') {
+    ctx.fillStyle = 'rgba(0,0,0,0.24)';
+    ctx.fillRect(px + 5, py + 26, 22, 4);
+    ctx.fillStyle = '#8d5a32';
+    ctx.fillRect(px + 7, py + 12, 18, 16);
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(px + 9, py + 7, 14, 6);
+    ctx.fillStyle = '#5c361a';
+    ctx.fillRect(px + 13, py + 18, 6, 10);
+    // Spinning windmill sails
+    const cx = px + 16;
+    const cy = py + 11;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(elapsedSec * 1.4 + tile.x);
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(-10, -2, 20, 4);
+    ctx.fillRect(-2, -10, 4, 20);
+    ctx.restore();
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(cx - 2, cy - 2, 4, 4);
+    return;
+  }
+
+  if (s.type === 'juice_press') {
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(px + 6, py + 26, 20, 4);
+    ctx.fillStyle = '#7c4a21';
+    ctx.fillRect(px + 7, py + 13, 18, 14);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(px + 15, py + 4, 2, 10);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(px + 9, py + 4, 14, 3);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(px + 10, py + 16, 12, 7);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(px + 24, py + 20, 4, 4);
+    return;
+  }
+
+  if (s.type === 'thorn_hedge') {
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(px + 3, py + 25, 26, 4);
+    ctx.fillStyle = '#14532d';
+    ctx.fillRect(px + 3, py + 8, 26, 19);
+    ctx.fillStyle = '#166534';
+    ctx.fillRect(px + 5, py + 10, 22, 14);
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(px + 7, py + 11, 7, 5);
+    ctx.fillRect(px + 18, py + 14, 7, 5);
+    // Sharp golden thorns
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(px + 5, py + 6, 3, 3);
+    ctx.fillRect(px + 15, py + 5, 3, 3);
+    ctx.fillRect(px + 24, py + 7, 3, 3);
+    ctx.fillRect(px + 2, py + 16, 3, 3);
+    ctx.fillRect(px + 27, py + 16, 3, 3);
+    if (s.hp < s.maxHp) {
+      ctx.fillStyle = '#d9534f';
+      ctx.fillRect(px + 10, py + 2, 12, 3);
+    }
+    return;
+  }
+
+  if (s.type === 'sonic_repeller') {
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(px + 7, py + 26, 18, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(px + 9, py + 21, 14, 6);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(px + 13, py + 11, 6, 11);
+    const pulse = Math.sin(elapsedSec * 6 + tile.x) > 0;
+    ctx.fillStyle = pulse ? '#38bdf8' : '#0284c7';
+    ctx.fillRect(px + 11, py + 5, 10, 8);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(px + 14, py + 7, 4, 4);
+    // Pulsing sonic arc
+    ctx.save();
+    ctx.strokeStyle = `rgba(56, 189, 248, ${(0.35 + Math.sin(elapsedSec * 5) * 0.25).toFixed(2)})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(px + 16, py + 9, 9 + (elapsedSec * 8) % 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (s.type === 'community_chest') {
+    ctx.fillStyle = 'rgba(0,0,0,0.26)';
+    ctx.fillRect(px + 4, py + 25, 24, 4);
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(px + 5, py + 12, 22, 14);
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(px + 6, py + 8, 20, 6);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(px + 5, py + 14, 22, 2);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(px + 14, py + 13, 4, 5);
+    return;
+  }
 }
 
 function drawDailyNatureTreasure(
@@ -2492,6 +2670,107 @@ function drawLivestock(
   }
 }
 
+function drawButterfly(
+  ctx: CanvasRenderingContext2D,
+  bf: ButterflyEntity,
+  elapsedSec: number
+): void {
+  const bx = bf.x * TILE_SIZE;
+  const by = bf.y * TILE_SIZE + Math.sin(elapsedSec * 5 + bf.phase) * 3;
+  const wing = Math.abs(Math.sin(elapsedSec * 14 + bf.phase));
+  const wingW = Math.max(1, Math.round(wing * 4));
+  ctx.save();
+  ctx.fillStyle = bf.color;
+  ctx.fillRect(Math.round(bx - wingW - 1), Math.round(by - 2), wingW, 4);
+  ctx.fillRect(Math.round(bx + 1), Math.round(by - 2), wingW, 4);
+  ctx.fillStyle = '#1e1b18';
+  ctx.fillRect(Math.round(bx - 0.5), Math.round(by - 2), 1, 5);
+  ctx.restore();
+}
+
+function drawTravelingMerchant(
+  ctx: CanvasRenderingContext2D,
+  timePhase: string,
+  elapsedSec: number
+): void {
+  const cx = Math.round(TRAVELING_MERCHANT_POS.x * TILE_SIZE);
+  const cy = Math.round(TRAVELING_MERCHANT_POS.y * TILE_SIZE);
+  const bob = Math.round(Math.sin(elapsedSec * 2.2));
+
+  // Wagon shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.fillRect(cx - 22, cy + 8, 44, 6);
+
+  // Wooden wagon + wheels
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(cx - 20, cy - 8, 34, 16);
+  ctx.fillStyle = '#b45309';
+  ctx.fillRect(cx - 18, cy - 6, 30, 12);
+  ctx.fillStyle = '#451a03';
+  ctx.fillRect(cx - 16, cy + 5, 8, 8);
+  ctx.fillRect(cx + 4, cy + 5, 8, 8);
+
+  // Purple & Gold Merchant Canopy
+  ctx.fillStyle = '#6b21a8';
+  ctx.fillRect(cx - 22, cy - 22, 38, 15);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(cx - 22, cy - 10, 38, 3);
+  ctx.fillStyle = '#a855f7';
+  ctx.fillRect(cx - 16, cy - 22, 8, 12);
+  ctx.fillRect(cx + 0, cy - 22, 8, 12);
+
+  // Merchant NPC beside wagon
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(cx + 12, cy - 4 + bob, 10, 12);
+  ctx.fillStyle = '#f2c89d';
+  ctx.fillRect(cx + 13, cy - 12 + bob, 8, 8);
+  ctx.fillStyle = '#eab308';
+  ctx.fillRect(cx + 12, cy - 16 + bob, 10, 4);
+
+  // Lantern
+  ctx.fillStyle = timePhase !== 'Day' ? '#fde047' : '#d97706';
+  ctx.fillRect(cx - 21, cy - 7, 4, 6);
+}
+
+function drawMapPings(
+  ctx: CanvasRenderingContext2D,
+  pings: MapPingEvent[],
+  elapsedSec: number
+): void {
+  const now = Date.now();
+  for (const ping of pings) {
+    if (ping.expiresAtMs <= now) continue;
+    const pal = PLAYER_PALETTE[ping.colorIndex % PLAYER_PALETTE.length] ?? PLAYER_PALETTE[0];
+    const px = (ping.tx + 0.5) * TILE_SIZE;
+    const py = (ping.ty + 0.5) * TILE_SIZE;
+    const pulse = (elapsedSec * 2.2) % 1;
+    const r = 8 + pulse * 18;
+
+    ctx.save();
+    ctx.strokeStyle = pal.badge;
+    ctx.globalAlpha = Math.max(0.2, 1 - pulse);
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = pal.badge;
+    ctx.beginPath();
+    ctx.arc(px, py, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = 'bold 9px "Plus Jakarta Sans", "Cairo", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1b120b';
+    ctx.strokeText(`📍 ${ping.actorName}`, px, py - 14);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(`📍 ${ping.actorName}`, px, py - 14);
+    ctx.restore();
+  }
+}
+
 function drawWildlife(
   ctx: CanvasRenderingContext2D,
   w: WildlifeEntity,
@@ -2505,16 +2784,16 @@ function drawWildlife(
   // Boar windup telegraph ring!
   if (w.kind === 'boar' && w.state === 'windup') {
     ctx.save();
-    ctx.strokeStyle = 'rgba(235, 72, 60, 0.9)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = w.isBoss ? 'rgba(250, 204, 21, 0.95)' : 'rgba(235, 72, 60, 0.9)';
+    ctx.lineWidth = w.isBoss ? 3 : 2;
     ctx.beginPath();
-    ctx.arc(cx, cy + 4, 16 + Math.sin(elapsedSec * 25) * 2, 0, Math.PI * 2);
+    ctx.arc(cx, cy + 4, (w.isBoss ? 22 : 16) + Math.sin(elapsedSec * 25) * 2, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.fillRect(cx - 8, cy + 6, 16, 4);
+  ctx.fillRect(cx - (w.isBoss ? 12 : 8), cy + 6, w.isBoss ? 24 : 16, 4);
 
   if (w.kind === 'rabbit') {
     ctx.fillStyle = flash ? '#ffffff' : '#d6cfc7';
@@ -2528,6 +2807,31 @@ function drawWildlife(
     // Eye
     ctx.fillStyle = '#241812';
     ctx.fillRect(cx + (w.facingX > 0 ? 2 : -3), cy - 2 + hop, 2, 2);
+  } else if (w.isBoss) {
+    // Full Moon Boss Wild Boar
+    ctx.fillStyle = flash ? '#ffffff' : '#7f1d1d';
+    ctx.fillRect(cx - 14, cy - 10 + hop, 28, 18);
+    ctx.fillStyle = flash ? '#ffffff' : '#450a0a';
+    ctx.fillRect(cx - 11, cy - 14 + hop, 22, 5);
+    // Golden boss crown
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(cx - 6, cy - 19 + hop, 12, 4);
+    ctx.fillRect(cx - 6, cy - 22 + hop, 2, 3);
+    ctx.fillRect(cx - 1, cy - 23 + hop, 2, 4);
+    ctx.fillRect(cx + 4, cy - 22 + hop, 2, 3);
+    // Huge tusks & glowing eye
+    const tuskX = w.facingX > 0 ? cx + 12 : cx - 16;
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(tuskX, cy + 1 + hop, 4, 4);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(cx + (w.facingX > 0 ? 7 : -10), cy - 5 + hop, 3, 3);
+    // Boss HP Bar
+    const maxHp = Math.max(1, w.maxHp ?? 8);
+    const ratio = Math.max(0, Math.min(1, w.hp / maxHp));
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(cx - 14, cy - 28 + hop, 28, 4);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(cx - 13, cy - 27 + hop, Math.round(26 * ratio), 2);
   } else {
     // Wild Boar
     ctx.fillStyle = flash ? '#ffffff' : '#5e3d2b';

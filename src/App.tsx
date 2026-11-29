@@ -3,6 +3,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { AlmanacModal } from './components/AlmanacModal';
 import { CoopHubModal } from './components/CoopHubModal';
 import { CraftModal } from './components/CraftModal';
+import { EcoPhoneModal, type PhoneAppId } from './components/EcoPhoneModal';
 import { FestivalModal } from './components/FestivalModal';
 import { ForceUpdateModal } from './components/ForceUpdateModal';
 import { FunHubModal, type FunHubTabId } from './components/FunHubModal';
@@ -20,14 +21,30 @@ import { StoryModal, type StoryFocus } from './components/StoryModal';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
 import {
+  addScrapbookPhotoToAlbum,
+  answerVillagerCall,
   captureFarmSnapshot,
+  captureScrapbookPhoto,
+  createIncomingVillagerCall,
+  deleteScrapbookPhotoFromAlbum,
+  endVillagerCall,
   FARMER_HATS,
   FARMER_OUTFITS,
+  getActiveRingingCall,
   getDailyQuizForDay,
   loadSavedFarmerStyle,
+  loadScrapbookPhotos,
+  markCallReplied,
+  missOrDeclineVillagerCall,
   normalizeFarmerStyle,
   sanitizePetName,
   saveFarmerStyle,
+  updateScrapbookPhotoCaptionInAlbum,
+  upsertIncomingCall,
+  VILLAGER_PROFILES,
+  type ScrapbookPhoto,
+  type VillagerCallEntry,
+  type VillagerId,
 } from './game/funFeatures';
 import { audioEngine } from './game/audio';
 import { initNetDebugGlobal, netDebug } from './game/netDebug';
@@ -600,7 +617,17 @@ export default function App() {
 
   const [phase, setPhase] = useState<GamePhase>(autostart && !initialInviteCode ? 'playing' : 'title');
   const [hasSavedFarm, setHasSavedFarm] = useState<boolean>(() => Boolean(loadSavedWorld()));
-  const [activeModal, setActiveModal] = useState<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub'>('none');
+  const [activeModal, setActiveModal] = useState<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub' | 'phone'>('none');
+  const [phoneInitialApp, setPhoneInitialApp] = useState<PhoneAppId>('home');
+  const [scrapbookPhotos, setScrapbookPhotos] = useState<ScrapbookPhoto[]>(() => loadScrapbookPhotos());
+  const [villagerCalls, setVillagerCalls] = useState<VillagerCallEntry[]>([]);
+  const [activeCallId, setActiveCallId] = useState<string | null>(null);
+  const [unreadCallsCount, setUnreadCallsCount] = useState<number>(0);
+  const villagerCallsRef = useRef<VillagerCallEntry[]>([]);
+  villagerCallsRef.current = villagerCalls;
+  const callSeqRef = useRef<number>(0);
+  const ringTimeoutRef = useRef<number | null>(null);
+  const callScheduleTimerRef = useRef<number | null>(null);
   const [craftInitialTab, setCraftInitialTab] = useState<'craft' | 'satchel' | 'kitchen'>('craft');
   const [funInitialTab, setFunInitialTab] = useState<FunHubTabId>('spin');
   const [farmerStyle, setFarmerStyle] = useState<FarmerStyle>(() =>
@@ -691,7 +718,7 @@ export default function App() {
   const [versionCooldownSec, setVersionCooldownSec] = useState<number>(0);
 
   const phaseRef = useRef<GamePhase>(phase);
-  const modalRef = useRef<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub'>(activeModal);
+  const modalRef = useRef<'none' | 'shop' | 'craft' | 'missions' | 'nasa' | 'almanac' | 'portals' | 'story' | 'fun' | 'festival' | 'coop_hub' | 'phone'>(activeModal);
   const farmerStyleRef = useRef<FarmerStyle>(farmerStyle);
   farmerStyleRef.current = farmerStyle;
   const dashActiveUntilRef = useRef<number>(0);
@@ -2099,6 +2126,14 @@ export default function App() {
     checkNewBadges();
     saveFarm();
     syncHud();
+    if (callScheduleTimerRef.current !== null) {
+      window.clearTimeout(callScheduleTimerRef.current);
+    }
+    callScheduleTimerRef.current = window.setTimeout(() => {
+      if (phaseRef.current === 'playing' && !getActiveRingingCall(villagerCallsRef.current)) {
+        triggerIncomingVillagerCallRef.current();
+      }
+    }, 3000);
     if (blindModeRef.current) {
       const report = formatMorningSummaryText(summary, langRef.current);
       const stationPart = summary.hasNasaStation
@@ -2271,12 +2306,17 @@ export default function App() {
     floatingTextsRef.current = [];
     setMorningSummary(null);
     setFutureDispatch(null);
+    setVillagerCalls([]);
+    setActiveCallId(null);
+    setUnreadCallsCount(0);
+    callSeqRef.current = 0;
     setActiveModal('none');
     setPhase('playing');
     audioEngine.playSfx('click');
     audioEngine.startAmbientMusic();
     saveFarm();
     syncHud();
+    scheduleInitialCallRef.current(4500);
     if (blindModeRef.current) {
       announceBlind(buildStatusAnnouncement(fresh, langRef.current), true);
     }
@@ -2307,6 +2347,10 @@ export default function App() {
     floatingTextsRef.current = [];
     setMorningSummary(null);
     setFutureDispatch(null);
+    setVillagerCalls([]);
+    setActiveCallId(null);
+    setUnreadCallsCount(0);
+    callSeqRef.current = 0;
     keysPressedRef.current.clear();
     setActiveModal('none');
     if (worldRef.current.outcome === 'exhausted' || worldRef.current.player.health <= 0) {
@@ -2320,6 +2364,7 @@ export default function App() {
     audioEngine.playSfx('click');
     audioEngine.startAmbientMusic();
     syncHud();
+    scheduleInitialCallRef.current(4500);
     if (blindModeRef.current) {
       announceBlind(buildStatusAnnouncement(worldRef.current, langRef.current), true);
     }
@@ -2544,28 +2589,244 @@ export default function App() {
     triggerCelebration,
   ]);
 
+  const capturePhotoToScrapbook = useCallback(
+    (caption?: string): ScrapbookPhoto | null => {
+      const world = worldRef.current;
+      const sLang = resolveStoryLang(langRef.current);
+      const seasonLabel = translateSeason(getSeason(world.seasonIndex), langRef.current);
+      const weatherLabel = translateWeather(world.weather, langRef.current);
+      const realmLabel = getRealmLabel(world.activeRealm ?? 'homestead', langRef.current).name;
+      const photo = captureScrapbookPhoto(canvasRef.current, {
+        day: world.day,
+        seasonLabel,
+        weatherLabel,
+        realmLabel,
+        restorationPct: computeFarmRestorationPercent(world),
+        ecoScore: computeEcoScore(world).total,
+        lang: sLang,
+        caption,
+      });
+      audioEngine.playSfx(photo ? 'camera' : 'error');
+      if (photo) {
+        setScrapbookPhotos((prev) => addScrapbookPhotoToAlbum(prev, photo));
+        addFloatingText(
+          world.player.x * TILE_SIZE,
+          (world.player.y - 1.1) * TILE_SIZE,
+          sLang === 'ar' ? '📸 تم حفظ الصورة في الألبوم!' : '📸 Saved to Album!',
+          '#bae6fd'
+        );
+      }
+      return photo;
+    },
+    [addFloatingText]
+  );
+
+  const handleDeleteScrapbookPhoto = useCallback((id: string) => {
+    audioEngine.playSfx('click');
+    setScrapbookPhotos((prev) => deleteScrapbookPhotoFromAlbum(prev, id));
+  }, []);
+
+  const handleUpdateScrapbookCaption = useCallback((id: string, caption: string) => {
+    audioEngine.playSfx('click');
+    setScrapbookPhotos((prev) => updateScrapbookPhotoCaptionInAlbum(prev, id, caption));
+  }, []);
+
+  const triggerIncomingVillagerCall = useCallback(
+    (preferredVillagerId?: VillagerId) => {
+      const world = worldRef.current;
+      const pestsCount = world.tiles.filter((tile) => Boolean(tile.crop?.pestInfested)).length;
+      const nextCall = createIncomingVillagerCall({
+        day: world.day,
+        season: getSeason(world.seasonIndex),
+        weather: world.weather,
+        activeRealm: world.activeRealm,
+        unlockedRealms: world.unlockedRealms,
+        pestsCount,
+        restorationPct: computeFarmRestorationPercent(world),
+        marketSurgeCropName: world.marketSurgeCrop
+          ? {
+              ar: getItemLabel(world.marketSurgeCrop, 'ar').name,
+              en: getItemLabel(world.marketSurgeCrop, 'en').name,
+            }
+          : undefined,
+        timeLabel: formatTimeClock(world.timeMinutes),
+        preferredVillagerId,
+        sequence: ++callSeqRef.current,
+      });
+
+      setVillagerCalls((prev) => upsertIncomingCall(prev, nextCall));
+      setUnreadCallsCount((n) => Math.min(9, n + 1));
+      audioEngine.playSfx('ringtone');
+
+      if (ringTimeoutRef.current !== null) {
+        window.clearTimeout(ringTimeoutRef.current);
+      }
+      ringTimeoutRef.current = window.setTimeout(() => {
+        setVillagerCalls((prev) => missOrDeclineVillagerCall(prev, nextCall.id));
+      }, 22_000);
+
+      if (blindModeRef.current) {
+        const sLang = resolveStoryLang(langRef.current);
+        const callerName = VILLAGER_PROFILES[nextCall.villagerId].name[sLang];
+        announceBlind(
+          sLang === 'ar' ? `مكالمة واردة من ${callerName}` : `Incoming call from ${callerName}`,
+          true
+        );
+      }
+    },
+    [announceBlind]
+  );
+
+  const triggerIncomingVillagerCallRef = useRef(triggerIncomingVillagerCall);
+  triggerIncomingVillagerCallRef.current = triggerIncomingVillagerCall;
+
+  const scheduleInitialCall = useCallback((delayMs: number) => {
+    if (callScheduleTimerRef.current !== null) {
+      window.clearTimeout(callScheduleTimerRef.current);
+    }
+    callScheduleTimerRef.current = window.setTimeout(() => {
+      if (phaseRef.current === 'playing' && !getActiveRingingCall(villagerCallsRef.current)) {
+        triggerIncomingVillagerCallRef.current();
+      }
+    }, delayMs);
+  }, []);
+
+  const scheduleInitialCallRef = useRef(scheduleInitialCall);
+  scheduleInitialCallRef.current = scheduleInitialCall;
+
+  useEffect(() => {
+    if (phase === 'playing' && villagerCallsRef.current.length === 0) {
+      scheduleInitialCall(4500);
+    }
+    if (phase !== 'playing') return;
+    const intervalId = window.setInterval(() => {
+      if (
+        phaseRef.current === 'playing' &&
+        modalRef.current === 'none' &&
+        !futureOpenRef.current &&
+        !getActiveRingingCall(villagerCallsRef.current) &&
+        !villagerCallsRef.current.some((c) => c.status === 'active')
+      ) {
+        triggerIncomingVillagerCallRef.current();
+      }
+    }, 65_000);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [phase, scheduleInitialCall]);
+
+  useEffect(() => {
+    return () => {
+      if (ringTimeoutRef.current !== null) window.clearTimeout(ringTimeoutRef.current);
+      if (callScheduleTimerRef.current !== null) window.clearTimeout(callScheduleTimerRef.current);
+    };
+  }, []);
+
+  const handleAnswerCall = useCallback(
+    (callId: string) => {
+      if (ringTimeoutRef.current !== null) {
+        window.clearTimeout(ringTimeoutRef.current);
+        ringTimeoutRef.current = null;
+      }
+      const res = answerVillagerCall(villagerCallsRef.current, callId);
+      if (!res.answeredCall) return;
+      setVillagerCalls(res.calls);
+      setActiveCallId(callId);
+      setUnreadCallsCount(0);
+
+      if (res.grantReward && gameModeRef.current === 'singleplayer') {
+        const world = worldRef.current;
+        if (res.grantReward.kind === 'gold') {
+          world.player.gold += res.grantReward.amount;
+          addFloatingText(
+            world.player.x * TILE_SIZE,
+            (world.player.y - 1) * TILE_SIZE,
+            `+${res.grantReward.amount}g`,
+            '#fde047'
+          );
+          audioEngine.playSfx('coin');
+        } else {
+          world.player.stamina = Math.min(
+            world.player.maxStamina,
+            world.player.stamina + res.grantReward.amount
+          );
+          addFloatingText(
+            world.player.x * TILE_SIZE,
+            (world.player.y - 1) * TILE_SIZE,
+            `+${res.grantReward.amount}⚡`,
+            '#86efac'
+          );
+          audioEngine.playSfx('click');
+        }
+        saveFarm();
+        syncHud();
+      } else {
+        audioEngine.playSfx('click');
+      }
+
+      setPhoneInitialApp('calls');
+      setActiveModal('phone');
+    },
+    [addFloatingText, saveFarm, syncHud]
+  );
+
+  const handleDeclineCall = useCallback((callId: string) => {
+    if (ringTimeoutRef.current !== null) {
+      window.clearTimeout(ringTimeoutRef.current);
+      ringTimeoutRef.current = null;
+    }
+    setVillagerCalls((prev) => missOrDeclineVillagerCall(prev, callId));
+    setActiveCallId((prev) => (prev === callId ? null : prev));
+    audioEngine.playSfx('hangup');
+  }, []);
+
+  const handleEndCall = useCallback((callId: string) => {
+    setVillagerCalls((prev) => endVillagerCall(prev, callId));
+    setActiveCallId((prev) => (prev === callId ? null : prev));
+    audioEngine.playSfx('hangup');
+  }, []);
+
+  const handleReplyCall = useCallback((callId: string) => {
+    audioEngine.playSfx('click');
+    setVillagerCalls((prev) => markCallReplied(prev, callId));
+  }, []);
+
   const handleTakeSnapshot = useCallback((): boolean => {
     const world = worldRef.current;
     const sLang = resolveStoryLang(langRef.current);
     const seasonLabel = translateSeason(getSeason(world.seasonIndex), langRef.current);
+    const weatherLabel = translateWeather(world.weather, langRef.current);
     const realmLabel = getRealmLabel(world.activeRealm ?? 'homestead', langRef.current).name;
+    const restorationPct = computeFarmRestorationPercent(world);
+    const albumPhoto = captureScrapbookPhoto(canvasRef.current, {
+      day: world.day,
+      seasonLabel,
+      weatherLabel,
+      realmLabel,
+      restorationPct,
+      ecoScore: computeEcoScore(world).total,
+      lang: sLang,
+    });
+    if (albumPhoto) {
+      setScrapbookPhotos((prev) => addScrapbookPhotoToAlbum(prev, albumPhoto));
+    }
     const ok = captureFarmSnapshot(canvasRef.current, {
       day: world.day,
       seasonLabel,
       realmLabel,
-      restorationPct: computeFarmRestorationPercent(world),
+      restorationPct,
       lang: sLang,
     });
-    audioEngine.playSfx(ok ? 'camera' : 'error');
-    if (ok) {
+    audioEngine.playSfx(ok || albumPhoto ? 'camera' : 'error');
+    if (ok || albumPhoto) {
       addFloatingText(
         world.player.x * TILE_SIZE,
         (world.player.y - 1.1) * TILE_SIZE,
-        sLang === 'ar' ? '📸 تم حفظ الصورة!' : '📸 Snapshot Saved!',
+        sLang === 'ar' ? '📸 تم حفظ الصورة في الألبوم!' : '📸 Snapshot Saved!',
         '#bae6fd'
       );
     }
-    return ok;
+    return ok || Boolean(albumPhoto);
   }, [addFloatingText]);
 
   const handleStartRush = useCallback(() => {
@@ -3138,7 +3399,7 @@ export default function App() {
         return;
       }
 
-      if (key === 'escape' || key === 'p') {
+      if (key === 'escape') {
         e.preventDefault();
         if (futureOpenRef.current) {
           setFutureDispatch(null);
@@ -3164,6 +3425,15 @@ export default function App() {
       }
 
       if (phaseRef.current !== 'playing') return;
+
+      if (key === 'p') {
+        e.preventDefault();
+        audioEngine.playSfx('click');
+        const hasRinging = Boolean(getActiveRingingCall(villagerCallsRef.current));
+        setPhoneInitialApp(hasRinging ? 'calls' : 'home');
+        setActiveModal((prev) => (prev === 'phone' ? 'none' : 'phone'));
+        return;
+      }
 
       if (key === 't' && gameModeRef.current === 'multiplayer' && modalRef.current === 'none') {
         e.preventDefault();
@@ -4252,6 +4522,18 @@ export default function App() {
             setFunInitialTab('spin');
             setActiveModal((prev) => (prev === 'fun' ? 'none' : 'fun'));
           }}
+          onOpenPhone={() => {
+            audioEngine.playSfx('click');
+            const openCalls =
+              Boolean(getActiveRingingCall(villagerCallsRef.current)) || unreadCallsCount > 0;
+            setPhoneInitialApp(openCalls ? 'calls' : 'home');
+            setActiveModal((prev) => (prev === 'phone' ? 'none' : 'phone'));
+          }}
+          scrapbookCount={scrapbookPhotos.length}
+          incomingCall={getActiveRingingCall(villagerCalls)}
+          unreadCallsCount={unreadCallsCount}
+          onAnswerIncomingCall={handleAnswerCall}
+          onDeclineIncomingCall={handleDeclineCall}
           funDailyReadyCount={
             (worldRef.current.luckySpinUsedToday ? 0 : 1) +
             (worldRef.current.ecoQuizAnsweredToday ? 0 : 1) +
@@ -4665,6 +4947,69 @@ export default function App() {
           }}
           onStartRush={handleStartRush}
           onTakeSnapshot={handleTakeSnapshot}
+          onOpenPhoneAlbum={() => {
+            audioEngine.playSfx('click');
+            setPhoneInitialApp('album');
+            setActiveModal('phone');
+          }}
+          onClose={() => {
+            audioEngine.playSfx('click');
+            setActiveModal('none');
+          }}
+        />
+      )}
+
+      {phase === 'playing' && activeModal === 'phone' && (
+        <EcoPhoneModal
+          world={worldRef.current}
+          lang={lang}
+          initialApp={phoneInitialApp}
+          photos={scrapbookPhotos}
+          calls={villagerCalls}
+          activeCallId={activeCallId}
+          unreadCallsCount={unreadCallsCount}
+          muted={muted}
+          isMultiplayer={gameMode === 'multiplayer'}
+          advisorApiBase={resolveHttpApiBase(activeRoomRef.current?.serverUrl)}
+          onCapturePhoto={capturePhotoToScrapbook}
+          onDeletePhoto={handleDeleteScrapbookPhoto}
+          onUpdatePhotoCaption={handleUpdateScrapbookCaption}
+          onAnswerCall={handleAnswerCall}
+          onDeclineCall={handleDeclineCall}
+          onEndCall={handleEndCall}
+          onReplyCall={handleReplyCall}
+          onRequestVillagerCall={(vid) => triggerIncomingVillagerCall(vid)}
+          onCallsAppOpened={() => setUnreadCallsCount(0)}
+          onFulfillOrder={() => {
+            if (gameModeRef.current === 'multiplayer') {
+              sendWs({ type: 'action:order_fulfill' });
+              return;
+            }
+            const res = fulfillDailyOrder(worldRef.current);
+            audioEngine.playSfx(res.ok ? 'coin' : 'error');
+            if (res.ok) {
+              addFloatingText(
+                worldRef.current.player.x * TILE_SIZE,
+                (worldRef.current.player.y - 1) * TILE_SIZE,
+                `+${res.earnedGold}g`,
+                '#fde047'
+              );
+              saveFarm();
+            }
+            syncHud();
+          }}
+          onToggleMute={() => {
+            const next = !audioEngine.isMuted();
+            audioEngine.setMuted(next);
+            setMuted(next);
+          }}
+          onNavigateModal={(target) => {
+            audioEngine.playSfx('click');
+            if (target === 'shop') setShopInitialTab('seeds');
+            if (target === 'craft') setCraftInitialTab('kitchen');
+            if (target === 'fun') setFunInitialTab('spin');
+            setActiveModal(target);
+          }}
           onClose={() => {
             audioEngine.playSfx('click');
             setActiveModal('none');

@@ -520,17 +520,55 @@ export const ITEM_AR: Record<
     description: 'مشروب تمر وحليب فاخر (+100 طاقة، +45 صحة) + تعزيز السرعة القصوى!',
     roleClue: 'بيع 280g · وجبة فاخرة',
   },
+  grain_mill: {
+    name: 'طاحونة الحبوب الحرفية',
+    description: 'تطحن القمح أو الذرة لإنتاج خبز المزرعة الطازج (115g) كل صباح أو عند النقر.',
+    roleClue: 'قمح/ذرة ← خبز (115g)',
+  },
+  juice_press: {
+    name: 'عصّارة فواكه البستان',
+    description: 'تعصر التفاح أو التمر أو الفراولة إلى عصير طازج منعش (140g) صباحاً أو عند النقر.',
+    roleClue: 'فاكهة/توت ← عصير (140g)',
+  },
+  thorn_hedge: {
+    name: 'سياج الشوك الحامي',
+    description: 'حاجز شوكي متين (10 صحة) يبطئ ويصد الحيوانات الليلية المتسللة.',
+    roleClue: 'حاجز شوكي (10 صحة)',
+  },
+  sonic_repeller: {
+    name: 'جهاز الطرد الصوتي',
+    description: 'يطلق نبضات فوق صوتية تطرد الأرانب والخنازير ضمن 4.5 مربعات تلقائياً!',
+    roleClue: 'طرد حيوانات 4.5 مربع',
+  },
+  community_chest: {
+    name: 'صندوق الحظيرة المشترك',
+    description: 'صندوق تخزين مشترك للمحاصيل والبذور والأدوات في اللعب الفردي والتعاوني.',
+    roleClue: 'تخزين ومشاركة الموارد',
+  },
+  fresh_bread: {
+    name: 'خبز المزرعة الطازج',
+    description: 'رغيف ساخن مقرمش مطحون من حبوب المزرعة! يمنح +50 طاقة و+25 صحة أو يُباع بـ 115g.',
+    roleClue: 'بيع 115g · +50 طاقة',
+  },
+  fruit_juice: {
+    name: 'عصير الفواكه المنعش',
+    description: 'عصير بستان طبيعي يمنح +55 طاقة و+30 صحة مع دفعة نشاط، أو يُباع بـ 140g.',
+    roleClue: 'بيع 140g · +55 طاقة',
+  },
 };
 
 export function getItemLabel(id: ItemId, lang: Language) {
-  if (lang === 'ar') return ITEM_AR[id];
-  if (lang !== 'en') return EXTRA_LOCALES[lang].items[id];
   const def = ITEMS[id];
-  return {
-    name: def.name,
-    description: def.description,
-    roleClue: def.roleClue,
-  };
+  const fallback = def
+    ? {
+        name: def.name,
+        description: def.description,
+        roleClue: def.roleClue,
+      }
+    : { name: String(id), description: '', roleClue: '' };
+  if (lang === 'ar') return ITEM_AR[id] ?? fallback;
+  if (lang !== 'en') return EXTRA_LOCALES[lang]?.items?.[id] ?? fallback;
+  return fallback;
 }
 
 export function getRecipeLabel(
@@ -543,7 +581,7 @@ export function getRecipeLabel(
     return RECIPE_AR[id] ?? { name: fallbackName, description: fallbackDesc };
   }
   if (lang !== 'en') {
-    return EXTRA_LOCALES[lang].recipes[id] ?? { name: fallbackName, description: fallbackDesc };
+    return EXTRA_LOCALES[lang]?.recipes?.[id] ?? { name: fallbackName, description: fallbackDesc };
   }
   return { name: fallbackName, description: fallbackDesc };
 }
@@ -636,6 +674,26 @@ export const RECIPE_AR: Partial<Record<PlaceableType | 'fertilizer' | 'bio_mulch
   garden_arch: {
     name: 'قوس الأزهار المتسلقة',
     description: 'بوابة وردية جميلة يمكن المرور من تحتها.',
+  },
+  grain_mill: {
+    name: 'طاحونة الحبوب الحرفية',
+    description: 'تطحن القمح أو الذرة إلى خبز مزرعة طازج كل صباح.',
+  },
+  juice_press: {
+    name: 'عصّارة فواكه البستان',
+    description: 'تعصر التفاح أو التمر أو الفراولة إلى عصير منعش.',
+  },
+  thorn_hedge: {
+    name: 'سياج الشوك الحامي (×2)',
+    description: 'سياج شوكي متين يردع الحيوانات الليلية.',
+  },
+  sonic_repeller: {
+    name: 'جهاز الطرد الصوتي',
+    description: 'يبعد الحيوانات البرية ضمن نطاق 4.5 مربعات تلقائياً.',
+  },
+  community_chest: {
+    name: 'صندوق الحظيرة المشترك',
+    description: 'صندوق لتخزين ومشاركة الموارد داخل المزرعة.',
   },
 };
 
@@ -2226,6 +2284,31 @@ export function getFeatureText(lang: Language) {
       pestCureTip: 'استخدم بخاخ النيم أو بيت الدعسوقة',
       doubleXpBuff: 'خبرة 2×',
       ecoStamBuff: 'توفير طاقة',
+      chestTitle: 'صندوق الحظيرة المشترك',
+      chestSub: 'خزّن المحاصيل والبذور واللوازم أو شاركها في الغرفة.',
+      chestVaultHeader: 'داخل الصندوق',
+      chestEmpty: 'الصندوق فارغ حالياً — أودِع موارد من حقيبتك!',
+      withdrawOne: 'سحب 1',
+      withdrawFive: 'سحب 5',
+      chestInventoryHeader: 'حقيبتك الحالية',
+      depositOne: 'إيداع 1',
+      depositFive: 'إيداع 5',
+      merchantHeader: 'عروض التاجر المتجول',
+      merchantSub: 'خصومات حصرية لليوم فقط!',
+      merchantSoldOut: 'تم الشراء',
+      houseUpgradeTitle: 'ترقية منزل المزرعة',
+      houseLevelLabel: 'المستوى {lv}/3',
+      houseLv2Benefit: '+20 حد أقصى للطاقة و+15 للصحة مع نوم مريح.',
+      houseLv3Benefit: '+25 حد أقصى للطاقة و+20 للصحة (فيلا المزرعة الفاخرة).',
+      houseMaxed: 'أعلى مستوى ✓',
+      upgradeHouseBtn: 'ترقية المنزل',
+      landExpansionTitle: 'توسعة أراضي المزرعة',
+      landEastName: 'حقل المرج الشرقي',
+      landEastDesc: 'يفتح +24 مربعاً خصباً إضافياً للزراعة شرق الحظيرة.',
+      landSouthName: 'بستان الوادي الجنوبي',
+      landSouthDesc: 'يفتح +24 مربعاً إضافياً للبساتين جنوب المزرعة.',
+      landUnlockedBadge: 'تم الفتح ✓',
+      unlockLandBtn: 'فتح التوسعة',
     };
   }
   return {
@@ -2276,6 +2359,196 @@ export function getFeatureText(lang: Language) {
     pestCureTip: 'Cure with Neem Spray or Ladybug House',
     doubleXpBuff: '2× XP',
     ecoStamBuff: '-1 Stam',
+    chestTitle: 'Community Barn Chest',
+    chestSub: 'Store harvests & supplies cleanly or share them with your co-op room.',
+    chestVaultHeader: 'Inside Shared Vault',
+    chestEmpty: 'Vault is empty — deposit items from your backpack!',
+    withdrawOne: 'Take 1',
+    withdrawFive: 'Take 5',
+    chestInventoryHeader: 'Your Backpack',
+    depositOne: 'Store 1',
+    depositFive: 'Store 5',
+    merchantHeader: 'Traveling Merchant Deals',
+    merchantSub: 'Limited discount bundles today!',
+    merchantSoldOut: 'Sold Out',
+    houseUpgradeTitle: 'Farmhouse Upgrade',
+    houseLevelLabel: 'Lv.{lv}/3',
+    houseLv2Benefit: '+20 Max Stamina & +15 Max Health with cozy homestead expansion.',
+    houseLv3Benefit: '+25 Max Stamina & +20 Max Health (Master Homestead Villa).',
+    houseMaxed: 'Max Villa ✓',
+    upgradeHouseBtn: 'Upgrade House',
+    landExpansionTitle: 'Farmland Expansions',
+    landEastName: 'East Meadow Parcel',
+    landEastDesc: 'Unlocks +24 extra fertile planting tiles east of the homestead.',
+    landSouthName: 'South Orchard Parcel',
+    landSouthDesc: 'Unlocks +24 extra fertile planting tiles south of the homestead.',
+    landUnlockedBadge: 'Unlocked ✓',
+    unlockLandBtn: 'Expand Parcel',
   };
 }
+
+export function getPhoneText(lang: Language) {
+  if (lang === 'ar') {
+    return {
+      phoneBtn: 'الهاتف',
+      phoneTitle: 'هاتف المزرعة الذكي',
+      phoneSub: 'EcoPhone Pocket · رفيقك الزراعي',
+      homeBtn: 'الرئيسية',
+      backBtn: 'رجوع',
+      closeBtn: 'إغلاق',
+      appAdvisor: 'المستشار الذكي',
+      appAdvisorSub: 'نصائح Gemini الحية لمزرعتك',
+      appAlbum: 'ألبوم الذكريات',
+      appAlbumSub: 'التقط واحفظ صور مزرعتك',
+      appWeather: 'الطقس والأقمار',
+      appWeatherSub: 'توقعات اليوم والغد',
+      appMarket: 'السوق والطلب',
+      appMarketSub: 'أسعار +50% وطلب القرية',
+      appEco: 'الشبكة الخضراء',
+      appEcoSub: 'نقاط البيئة والآثار',
+      appShortcuts: 'تطبيقات سريعة',
+      appShortcutsSub: 'المتجر، المطبخ، البوابات',
+      appCalls: 'المكالمات',
+      appCallsSub: 'مكالمات أهالي القرية',
+      incomingCallBadge: 'مكالمة واردة',
+      incomingCallTitle: 'مكالمة هاتفية من القرية',
+      callingLabel: 'يتصل الآن...',
+      answerCallBtn: 'رد على المكالمة',
+      declineCallBtn: 'رفض',
+      endCallBtn: 'إنهاء المكالمة',
+      callActiveStatus: 'مكالمة جارية',
+      callMissedStatus: 'مكالمة فائتة',
+      callAnsweredStatus: 'تم الرد',
+      recentCallsHeader: 'سجل المكالمات الأخيرة',
+      contactsHeader: 'أهالي القرية والمرشدون',
+      callBackBtn: 'اتصال سريع',
+      noCallsYet: 'لا توجد مكالمات بعد — سيتصل بك أهالي القرية أو جرّب الاتصال بهم!',
+      ringNewCallBtn: 'استقبال مكالمة من القرية',
+      giftGoldNote: 'تم استلام +{n} ذهب هدية من المكالمة!',
+      giftStaminaNote: 'تم استلام +{n} طاقة هدية من المكالمة!',
+      lockedRealmHint: 'افتح البوابة للتواصل',
+      advisorWelcome: 'مرحباً أيها المزارع! اسألني أي شيء عن محاصيل هذا الموسم، الطقس، الآفات، أو كيف ترفع أرباحك ونقاط البيئة.',
+      advisorPlaceholder: 'اكتب سؤالك لمستشار المزرعة...',
+      advisorSend: 'إرسال',
+      advisorThinking: 'يفكر المستشار...',
+      advisorContextToggle: 'إرفاق حالة المزرعة الحية',
+      advisorQuickPrompts: [
+        'ماذا أزرع الآن في هذا الموسم؟',
+        'كيف أرفع نقاط البيئة وأربح العائد اليومي؟',
+        'ما أفضل خطوة أستعد بها لطقس الغد؟',
+        'كيف أتخلص من الآفات وأصنع وصفات مفيدة؟',
+      ],
+      albumSnapBtn: 'التقاط صورة للألبوم',
+      albumCaptionPlaceholder: 'أضف تعليقاً للذكرى (اختياري)...',
+      albumEmpty: 'الألبوم فارغ بعد — التقط أول صورة لمزرعتك الآن أو بالزر (0)!',
+      albumCountBadge: '{n} صورة',
+      albumSaveCaption: 'حفظ التعليق',
+      albumSavedToast: 'تم حفظ الصورة في الألبوم!',
+      albumDownloadBtn: 'تنزيل الصورة',
+      albumDeleteBtn: 'حذف',
+      weatherTodayLabel: 'طقس اليوم',
+      weatherTomorrowLabel: 'توقعات الغد (ناسا)',
+      weatherStationActive: 'محطة رصد ناسا متصلة وتنقل رطوبة التربة وتوقعات الغد بدقة.',
+      weatherStationHint: 'اصنع محطة طقس ناسا لفتح توقعات الغد الدقيقة ومكافآت العلم!',
+      marketSurgeLabel: 'عرض اليوم (+50% سعر بيع)',
+      marketOrderLabel: 'طلب القرية اليومي',
+      marketOrderDone: 'تم تسليم طلب اليوم بنجاح!',
+      marketFulfillBtn: 'تسليم الطلب الآن',
+      marketOpenShopBtn: 'فتح سوق القرية بالكامل',
+      ecoDividendsLabel: 'العائد البيئي الصباحي',
+      ecoRelicsTitle: 'الآثار القديمة المكتشفة',
+      ecoOpenAlmanacBtn: 'عرض دليل البساتين والآثار',
+      shortcutKitchen: 'المطبخ والحقيبة',
+      shortcutMissions: 'تحديات المزارع',
+      shortcutPortals: 'البوابات السحرية',
+      shortcutFun: 'عجلة الحظ والمظهر',
+      shortcutNasa: 'مرصد ناسا',
+      shortcutCoop: 'مركز التعاون والتبادل',
+      shortcutAudioOn: 'كتم الصوت',
+      shortcutAudioOff: 'تشغيل الصوت',
+      staminaBatteryLabel: 'الطاقة',
+    };
+  }
+
+  return {
+    phoneBtn: 'Phone',
+    phoneTitle: 'EcoPhone Pocket',
+    phoneSub: 'Smart Homestead Companion',
+    homeBtn: 'Home',
+    backBtn: 'Back',
+    closeBtn: 'Close',
+    appAdvisor: 'AI Advisor',
+    appAdvisorSub: 'Live Gemini farming guidance',
+    appAlbum: 'Photo Album',
+    appAlbumSub: 'Snap & save farm memories',
+    appWeather: 'Weather & NASA',
+    appWeatherSub: 'Today & tomorrow forecast',
+    appMarket: 'Market & Order',
+    appMarketSub: '+50% surge & daily order',
+    appEco: 'Green Grid',
+    appEcoSub: 'Eco score & relics',
+    appShortcuts: 'Quick Apps',
+    appShortcutsSub: 'Kitchen, Portals, Shop',
+    appCalls: 'Calls',
+    appCallsSub: 'Villager calls & check-ins',
+    incomingCallBadge: 'Incoming Call',
+    incomingCallTitle: 'Incoming Villager Call',
+    callingLabel: 'Ringing now...',
+    answerCallBtn: 'Answer',
+    declineCallBtn: 'Decline',
+    endCallBtn: 'End Call',
+    callActiveStatus: 'Live Call',
+    callMissedStatus: 'Missed',
+    callAnsweredStatus: 'Answered',
+    recentCallsHeader: 'Recent Calls',
+    contactsHeader: 'Village Contacts',
+    callBackBtn: 'Call',
+    noCallsYet: 'No calls yet — villagers will ring your EcoPhone or tap a contact below!',
+    ringNewCallBtn: 'Simulate Incoming Villager Call',
+    giftGoldNote: 'Claimed +{n}g gift from call!',
+    giftStaminaNote: 'Claimed +{n} Energy gift from call!',
+    lockedRealmHint: 'Unlock realm portal',
+    advisorWelcome: 'Hey Farmer! Ask me anything about this season’s best crops, weather prep, pest control, cooking buffs, or Eco-Dividends.',
+    advisorPlaceholder: 'Ask your AI Farm Advisor...',
+    advisorSend: 'Ask',
+    advisorThinking: 'Thinking...',
+    advisorContextToggle: 'Attach live farm telemetry',
+    advisorQuickPrompts: [
+      'What are the best crops to plant this season?',
+      'How do I boost my Eco Score to earn daily dividends?',
+      'How should I prepare for tomorrow’s weather?',
+      'Which kitchen dish or structure should I craft next?',
+    ],
+    albumSnapBtn: 'Snap Photo to Album',
+    albumCaptionPlaceholder: 'Add a memory caption (optional)...',
+    albumEmpty: 'No photos yet — snap your first farm memory here or press (0)!',
+    albumCountBadge: '{n} photos',
+    albumSaveCaption: 'Save Caption',
+    albumSavedToast: 'Saved to Photo Album!',
+    albumDownloadBtn: 'Download',
+    albumDeleteBtn: 'Delete',
+    weatherTodayLabel: 'Today’s Weather',
+    weatherTomorrowLabel: 'Tomorrow’s Forecast',
+    weatherStationActive: 'NASA Weather Station is active with live soil telemetry & forecast.',
+    weatherStationHint: 'Craft & place a NASA Weather Station to unlock exact daily telemetry!',
+    marketSurgeLabel: 'Market Surge (+50% Sell Value)',
+    marketOrderLabel: 'Daily Village Order',
+    marketOrderDone: 'Today’s village order is completed!',
+    marketFulfillBtn: 'Deliver Order Now',
+    marketOpenShopBtn: 'Open Full Village Shop',
+    ecoDividendsLabel: 'Morning Eco Dividend',
+    ecoRelicsTitle: 'Collected Ancient Relics',
+    ecoOpenAlmanacBtn: 'Open Orchards & Relics Almanac',
+    shortcutKitchen: 'Craft & Kitchen',
+    shortcutMissions: 'Farmer Missions',
+    shortcutPortals: 'World Portals',
+    shortcutFun: 'Fun Hub & Style',
+    shortcutNasa: 'NASA Observatory',
+    shortcutCoop: 'Co-op & Trading',
+    shortcutAudioOn: 'Mute Audio',
+    shortcutAudioOff: 'Unmute Audio',
+    staminaBatteryLabel: 'Energy',
+  };
+}
+
 

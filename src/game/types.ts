@@ -48,7 +48,12 @@ export type PlaceableType =
   | 'cooking_stove'
   | 'wooden_bench'
   | 'festive_lantern'
-  | 'garden_arch';
+  | 'garden_arch'
+  | 'grain_mill'
+  | 'juice_press'
+  | 'thorn_hedge'
+  | 'sonic_repeller'
+  | 'community_chest';
 
 export type FruitTreeKind = 'apple' | 'olive' | 'date_fruit';
 
@@ -90,6 +95,8 @@ export type ItemId =
   | 'strawberry_jam'
   | 'butter'
   | 'herbal_tea'
+  | 'fresh_bread'
+  | 'fruit_juice'
   | 'fish'
   | 'golden_koi'
   | 'fertilizer'
@@ -202,6 +209,8 @@ export interface CropInstance {
   withered: boolean;
   floodedDays: number;
   pestInfested?: boolean;
+  giantCrop?: boolean;
+  hybridBoosted?: boolean;
 }
 
 export interface StructureInstance {
@@ -258,6 +267,27 @@ export interface WildlifeEntity {
   facingX: number;
   hitFlashTimer: number;
   hopPhase: number;
+  isBoss?: boolean;
+}
+
+export interface ButterflyEntity {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  phase: number;
+  color: string;
+}
+
+export type ExpansionZoneId = 'east' | 'south';
+
+export interface TravelingMerchantDeal {
+  itemId: ItemId;
+  qty: number;
+  price: number;
+  originalPrice: number;
+  bought: boolean;
 }
 
 export interface FarmChicken {
@@ -437,6 +467,12 @@ export interface DaySummary {
   tempC?: number;
   tomorrowWeather?: WeatherType;
   messageFrom2040?: FutureDispatch | null;
+  breadMade?: number;
+  juiceMade?: number;
+  giantCropsFormed?: number;
+  fullMoonBoss?: boolean;
+  mvpPlayerName?: string;
+  merchantInTown?: boolean;
   message: string;
 }
 
@@ -487,6 +523,12 @@ export interface FarmStats {
   ecoDividendsEarned?: number;
   coopTradesCompleted?: number;
   coopChallengesCompleted?: number;
+  giantCropsHarvested?: number;
+  bossesRepelled?: number;
+  butterfliesCaught?: number;
+  breadMade?: number;
+  juiceMade?: number;
+  merchantBuys?: number;
 }
 
 export type MissionId =
@@ -614,6 +656,11 @@ export interface GameWorldState {
   lastSummary: DaySummary | null;
   restorationVictoryDismissed: boolean;
   outcome: 'none' | 'exhausted' | 'restored';
+  houseLevel?: number;
+  unlockedExpansions?: ExpansionZoneId[];
+  sharedChest?: Partial<Record<ItemId, number>>;
+  butterflies?: ButterflyEntity[];
+  merchantDeals?: TravelingMerchantDeal[];
 }
 
 export interface CraftRecipe {

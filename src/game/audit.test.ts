@@ -35,6 +35,7 @@ import {
   renameFarmPet,
   rollDailyMysteryChest,
   rollDailyNatureTreasure,
+  rollMerchantDeals,
   sellCropItem,
   spawnNightWildlife,
   spinLuckyWheel,
@@ -46,11 +47,31 @@ import {
   upgradeTool,
 } from './rules.ts';
 import {
+  addScrapbookPhotoToAlbum,
+  answerVillagerCall,
+  createIncomingVillagerCall,
   DEFAULT_FARMER_STYLE,
+  deleteScrapbookPhotoFromAlbum,
+  endVillagerCall,
+  getActiveRingingCall,
+  loadScrapbookPhotos,
+  markCallReplied,
+  MAX_SCRAPBOOK_PHOTOS,
+  MAX_VILLAGER_CALLS,
+  missOrDeclineVillagerCall,
   normalizeFarmerStyle,
   sanitizePetName,
+  sanitizePhotoCaption,
+  SCRAPBOOK_STORAGE_KEY,
+  updateScrapbookPhotoCaptionInAlbum,
+  upsertIncomingCall,
+  VILLAGER_PROFILES,
+  type ScrapbookPhoto,
+  type StorageLike,
+  type VillagerCallEntry,
 } from './funFeatures.ts';
-import { HOMESTEAD_PORTAL_POS, HOMESTEAD_STRANGE_ZONE_POS, NIGHT_START_MINUTES, REALM_DEFS, REALM_ORDER } from './constants.ts';
+import { sanitizeAdvisorInput } from '../server/advisorService.ts';
+import { HOMESTEAD_PORTAL_POS, HOMESTEAD_STRANGE_ZONE_POS, ITEMS, NIGHT_START_MINUTES, REALM_DEFS, REALM_ORDER, SHOP_CATALOG } from './constants.ts';
 import { getSmartGuidance } from './blindAssist.ts';
 import {
   DEFAULT_EXTERNAL_SERVER_URL,
@@ -59,7 +80,8 @@ import {
   resolveWebSocketUrl,
 } from './multiplayer.ts';
 import { CREATURE_LABELS, REALM_STORIES, resolveStoryLang } from './story.ts';
-import { getNearPromptLabel, getRealmLabel, LANGUAGE_OPTIONS, UI_TEXT } from './i18n.ts';
+import { getFeatureText, getItemLabel, getNearPromptLabel, getPhoneText, getRealmLabel, LANGUAGE_OPTIONS, UI_TEXT } from './i18n.ts';
+import type { ItemId } from './types.ts';
 import { formatSparkline, NetDebugTracker } from './netDebug.ts';
 import { audioEngine, pickNocturnalCueKind } from './audio.ts';
 import {
@@ -1921,6 +1943,260 @@ test('multiplayer server runs Co-op Timed Challenges, Player Trading, Kitchen Co
     await new Promise<void>((resolve) => handle.server.close(() => resolve()));
   }
 });
+
+test('EcoPhone Scrapbook Photo Album caps capacity, sanitizes captions/URLs, updates, deletes, and handles malformed storage', () => {
+  const mem = new Map<string, string>();
+  const mockStorage: StorageLike = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => {
+      mem.set(k, v);
+    },
+  };
+
+  assert.equal(sanitizePhotoCaption('  <script>alert(1)</script> Cozy Harvest!  '), 'scriptalert(1)script Cozy Harvest!');
+
+  const sampleDataUrl = 'data:image/jpeg;base64,' + 'A'.repeat(64);
+  let album: ScrapbookPhoto[] = [];
+
+  for (let i = 1; i <= MAX_SCRAPBOOK_PHOTOS + 3; i++) {
+    album = addScrapbookPhotoToAlbum(
+      album,
+      {
+        id: `photo_${i}`,
+        createdAtMs: 1000 + i,
+        day: i,
+        seasonLabel: 'Spring',
+        weatherLabel: 'Sunny',
+        realmLabel: 'Homestead',
+        restorationPct: 25,
+        ecoScore: 60,
+        caption: `Memory #${i}`,
+        dataUrl: sampleDataUrl,
+      },
+      mockStorage
+    );
+  }
+
+  // Enforces MAX_SCRAPBOOK_PHOTOS keeping newest entries first
+  assert.equal(album.length, MAX_SCRAPBOOK_PHOTOS);
+  assert.equal(album[0].id, `photo_${MAX_SCRAPBOOK_PHOTOS + 3}`);
+
+  // Update caption & persist
+  album = updateScrapbookPhotoCaptionInAlbum(album, album[0].id, '  Golden Orchard <best>  ', mockStorage);
+  assert.equal(album[0].caption, 'Golden Orchard best');
+
+  const reloaded = loadScrapbookPhotos(mockStorage);
+  assert.equal(reloaded.length, MAX_SCRAPBOOK_PHOTOS);
+  assert.equal(reloaded[0].caption, 'Golden Orchard best');
+
+  // Delete entry
+  album = deleteScrapbookPhotoFromAlbum(album, album[0].id, mockStorage);
+  assert.equal(album.length, MAX_SCRAPBOOK_PHOTOS - 1);
+
+  // Rejects unsafe dataUrl & invalid JSON cleanly
+  mockStorage.setItem(
+    SCRAPBOOK_STORAGE_KEY,
+    JSON.stringify([
+      { id: 'xss', day: 1, dataUrl: 'javascript:alert(1)', caption: 'bad' },
+      { id: 'svg', day: 1, dataUrl: 'data:image/svg+xml;base64,AAAA', caption: 'bad' },
+      { id: 'valid', day: 2, dataUrl: sampleDataUrl, caption: 'good' },
+    ])
+  );
+  const filtered = loadScrapbookPhotos(mockStorage);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].id, 'valid');
+
+  mockStorage.setItem(SCRAPBOOK_STORAGE_KEY, '{not-valid-json');
+  assert.deepEqual(loadScrapbookPhotos(mockStorage), []);
+});
+
+test('POST /api/advisor validates inputs, sanitizes farm telemetry, and returns explicit 503 when Gemini key is absent', async () => {
+  const invalidEmpty = sanitizeAdvisorInput({ question: '   ', lang: 'ar' });
+  assert.equal(invalidEmpty.ok, false);
+
+  const longValid = sanitizeAdvisorInput({
+    question: '  What should I plant in Spring?\x07  ',
+    lang: 'ar',
+    farmContext: {
+      day: 999999,
+      ecoScore: 150,
+      gold: -20,
+      season: 'Spring',
+      activeBuffs: ['Swift +25%', 'a'.repeat(80)],
+    },
+  });
+  assert.equal(longValid.ok, true);
+  if (longValid.ok) {
+    assert.equal(longValid.payload.question, 'What should I plant in Spring?');
+    assert.equal(longValid.payload.lang, 'ar');
+    assert.equal(longValid.payload.farmContext?.day, 9999);
+    assert.equal(longValid.payload.farmContext?.ecoScore, 100);
+    assert.equal(longValid.payload.farmContext?.gold, 0);
+  }
+
+  const prevKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  const handle = createMultiplayerServer({ serveStaticDist: false });
+  await new Promise<void>((resolve) => handle.server.listen(0, '127.0.0.1', resolve));
+  const addr = handle.server.address() as AddressInfo;
+  const baseHttp = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. Missing question returns 400
+    const badRes = await fetch(`${baseHttp}/api/advisor`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: '   ', lang: 'en' }),
+    });
+    assert.equal(badRes.status, 400);
+    const badJson = (await badRes.json()) as { ok: boolean; code: string };
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.code, 'QUESTION_REQUIRED');
+
+    // 2. Valid question without configured GEMINI_API_KEY returns honest 503 (never faked AI text)
+    const unconfRes = await fetch(`${baseHttp}/api/advisor`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: 'What crops grow in Spring?',
+        lang: 'en',
+        farmContext: { day: 3, season: 'Spring', ecoScore: 45 },
+      }),
+    });
+    assert.equal(unconfRes.status, 503);
+    const unconfJson = (await unconfRes.json()) as { ok: boolean; code: string };
+    assert.equal(unconfJson.ok, false);
+    assert.equal(unconfJson.code, 'ADVISOR_NOT_CONFIGURED');
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+    handle.stopSimulation();
+    await new Promise<void>((resolve) => handle.server.close(() => resolve()));
+  }
+});
+
+test('EcoPhone Calls app creates contextual villager calls, tracks single ringing call, prevents duplicate rewards, and localizes ar/en', () => {
+  // Contextual pest alert
+  const pestCall = createIncomingVillagerCall({
+    day: 3,
+    season: 'Spring',
+    weather: 'Clear',
+    pestsCount: 2,
+    restorationPct: 22,
+  });
+  assert.equal(pestCall.villagerId, 'maya');
+  assert.equal(pestCall.topic, 'pests');
+  assert.equal(pestCall.status, 'ringing');
+  assert.ok(pestCall.message.ar.includes('2') && pestCall.message.en.includes('2'));
+
+  // Contextual drought weather alert when Crystal Oasis unlocked
+  const droughtCall = createIncomingVillagerCall({
+    day: 5,
+    season: 'Summer',
+    weather: 'Drought',
+    unlockedRealms: ['homestead', 'whispering_woods', 'crystal_oasis'],
+    pestsCount: 0,
+  });
+  assert.equal(droughtCall.villagerId, 'tariq');
+  assert.equal(droughtCall.topic, 'weather');
+
+  // Upserting a new incoming call marks previous ringing call as missed & caps log
+  let log: VillagerCallEntry[] = upsertIncomingCall([], pestCall);
+  assert.equal(getActiveRingingCall(log)?.id, pestCall.id);
+
+  log = upsertIncomingCall(log, droughtCall);
+  assert.equal(getActiveRingingCall(log)?.id, droughtCall.id);
+  assert.equal(log.find((c) => c.id === pestCall.id)?.status, 'missed');
+
+  // Answering grants reward once and transitions call to active -> replied -> answered
+  const ans1 = answerVillagerCall(log, droughtCall.id);
+  assert.ok(ans1.answeredCall);
+  assert.equal(ans1.answeredCall?.status, 'active');
+  assert.ok(ans1.grantReward);
+
+  const ans2 = answerVillagerCall(ans1.calls, droughtCall.id);
+  assert.equal(ans2.grantReward, null, 'Re-answering the same call must not double-claim gift');
+
+  const repliedLog = markCallReplied(ans2.calls, droughtCall.id);
+  assert.equal(repliedLog.find((c) => c.id === droughtCall.id)?.replied, true);
+
+  const endedLog = endVillagerCall(repliedLog, droughtCall.id);
+  assert.equal(endedLog.find((c) => c.id === droughtCall.id)?.status, 'answered');
+  assert.equal(getActiveRingingCall(endedLog), null);
+
+  // Declining/missing a ringing call marks it missed
+  const elderCall = createIncomingVillagerCall({
+    day: 8,
+    season: 'Autumn',
+    weather: 'Clear',
+    preferredVillagerId: 'orion',
+  });
+  let capLog = upsertIncomingCall(endedLog, elderCall);
+  capLog = missOrDeclineVillagerCall(capLog, elderCall.id);
+  assert.equal(capLog.find((c) => c.id === elderCall.id)?.status, 'missed');
+
+  // Enforce MAX_VILLAGER_CALLS cap
+  for (let i = 0; i < MAX_VILLAGER_CALLS + 4; i++) {
+    capLog = upsertIncomingCall(
+      capLog,
+      createIncomingVillagerCall({ day: i + 1, season: 'Spring', weather: 'Clear', sequence: i })
+    );
+  }
+  assert.equal(capLog.length, MAX_VILLAGER_CALLS);
+  assert.ok(VILLAGER_PROFILES[elderCall.villagerId].avatarEmoji.length > 0);
+
+  // Localization strings present in Arabic and English
+  const arPhone = getPhoneText('ar');
+  const enPhone = getPhoneText('en');
+  assert.ok(arPhone.appCalls.length > 0 && arPhone.answerCallBtn.length > 0);
+  assert.ok(enPhone.appCalls.length > 0 && enPhone.answerCallBtn.length > 0);
+
+  // Safe ringtone/hangup SFX calls even without browser window
+  assert.doesNotThrow(() => {
+    audioEngine.playSfx('ringtone');
+    audioEngine.playSfx('hangup');
+  });
+});
+
+test('ShopModal and CommunityChestModal dependencies resolve every item label, feature key, and seasonal merchant deal', () => {
+  const allItemIds = Object.keys(ITEMS) as ItemId[];
+  for (const id of allItemIds) {
+    for (const opt of LANGUAGE_OPTIONS) {
+      const label = getItemLabel(id, opt.code);
+      assert.ok(label && typeof label.name === 'string' && label.name.trim().length > 0, `Missing name for ${id} in ${opt.code}`);
+    }
+  }
+
+  for (const entry of SHOP_CATALOG) {
+    assert.ok(ITEMS[entry.id], `SHOP_CATALOG entry ${entry.id} missing from ITEMS`);
+    const arLabel = getItemLabel(entry.id, 'ar');
+    const enLabel = getItemLabel(entry.id, 'en');
+    assert.ok(arLabel.name.trim().length > 0);
+    assert.ok(enLabel.name.trim().length > 0);
+  }
+
+  for (const lang of ['ar', 'en'] as const) {
+    const fx = getFeatureText(lang);
+    assert.ok(fx.merchantHeader.length > 0);
+    assert.ok(fx.chestTitle.length > 0);
+    assert.ok(fx.houseUpgradeTitle.length > 0);
+    assert.ok(fx.landExpansionTitle.length > 0);
+  }
+
+  for (const season of ['Spring', 'Summer', 'Autumn', 'Winter'] as const) {
+    const deals = rollMerchantDeals(7, season);
+    assert.equal(deals.length, 3, `Expected 3 merchant deals for ${season}`);
+    for (const deal of deals) {
+      assert.ok(ITEMS[deal.itemId], `Merchant deal item ${deal.itemId} missing from ITEMS`);
+      assert.ok(deal.originalPrice >= deal.price, `Expected originalPrice >= price for ${deal.itemId}`);
+      assert.ok(deal.qty > 0);
+      assert.equal(deal.bought, false);
+    }
+  }
+});
+
+
 
 
 

@@ -4,6 +4,7 @@ import type {
   CraftRecipe,
   CropDef,
   CropType,
+  ExpansionZoneId,
   FruitTreeDef,
   FruitTreeKind,
   ItemDef,
@@ -56,6 +57,12 @@ export const MAX_CATS = 1;
 export const WINDMILL_DAILY_GOLD = 18;
 export const WISHING_FOUNTAIN_COST = 10;
 export const FISHING_COOLDOWN_MS = 6000;
+export const SONIC_REPELLER_RADIUS = 4.5;
+export const THORN_HEDGE_THORN_DAMAGE = 1;
+export const TRAVELING_MERCHANT_POS = { x: 19.5, y: 7.4 };
+export const GIANT_ELIGIBLE_CROPS: CropType[] = ['pumpkin', 'watermelon', 'corn', 'carrot'];
+export const HOUSE_UPGRADE_COSTS: Record<2 | 3, number> = { 2: 280, 3: 520 };
+export const EXPANSION_DEED_COSTS: Record<ExpansionZoneId, number> = { east: 220, south: 260 };
 
 export const FARMHOUSE_POS = { x: 5, y: 4, w: 4, h: 3 }; // Door at (6, 7) and (7, 7)
 export const FARMHOUSE_DOOR = { x: 6, y: 7 };
@@ -846,6 +853,51 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     buyPrice: 110,
     placeableType: 'garden_arch',
   },
+  grain_mill: {
+    id: 'grain_mill',
+    name: 'Artisan Grain Mill',
+    category: 'placeable',
+    description: 'Grinds Wheat or Corn into warm Fresh Farmhouse Bread (115g) overnight or on click.',
+    roleClue: 'Wheat/Corn → Bread (115g)',
+    buyPrice: 125,
+    placeableType: 'grain_mill',
+  },
+  juice_press: {
+    id: 'juice_press',
+    name: 'Orchard Juice Press',
+    category: 'placeable',
+    description: 'Presses Apples, Dates, or Berries into Refreshing Fruit Juice (140g) overnight or on click.',
+    roleClue: 'Fruit/Berry → Juice (140g)',
+    buyPrice: 135,
+    placeableType: 'juice_press',
+  },
+  thorn_hedge: {
+    id: 'thorn_hedge',
+    name: 'Prickly Thorn Hedge',
+    category: 'placeable',
+    description: 'Tough briar barrier (10 HP) that slows & pokes nocturnal wildlife attempting to pass.',
+    roleClue: '10 HP Thorn Barrier',
+    buyPrice: 35,
+    placeableType: 'thorn_hedge',
+  },
+  sonic_repeller: {
+    id: 'sonic_repeller',
+    name: 'Sonic Wildlife Repeller',
+    category: 'placeable',
+    description: 'Emits ultrasonic pulses every few seconds, driving back rabbits & boars within 4.5 tiles!',
+    roleClue: 'Active Repel 4.5 Tiles',
+    buyPrice: 165,
+    placeableType: 'sonic_repeller',
+  },
+  community_chest: {
+    id: 'community_chest',
+    name: 'Community Barn Chest',
+    category: 'placeable',
+    description: 'Shared homestead chest! Store crops, seeds & supplies cleanly across solo or co-op farms.',
+    roleClue: 'Shared Storage Chest',
+    buyPrice: 85,
+    placeableType: 'community_chest',
+  },
   egg: {
     id: 'egg',
     name: 'Fresh Farm Egg',
@@ -942,6 +994,26 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     roleClue: 'Sell 210g · Swift Brew Buff',
     sellPrice: 210,
     edibleStamina: 75,
+    edibleHealth: 30,
+  },
+  fresh_bread: {
+    id: 'fresh_bread',
+    name: 'Fresh Farmhouse Bread',
+    category: 'crop',
+    description: 'Warm crusty loaf milled from farm grains! Restores +50 Stam & +25 HP or sells for 115g.',
+    roleClue: 'Sell 115g · +50 Stam',
+    sellPrice: 115,
+    edibleStamina: 50,
+    edibleHealth: 25,
+  },
+  fruit_juice: {
+    id: 'fruit_juice',
+    name: 'Refreshing Fruit Juice',
+    category: 'crop',
+    description: 'Pressed orchard juice! Restores +55 Stam & +30 HP with a swift energy rush or sells for 140g.',
+    roleClue: 'Sell 140g · +55 Stam',
+    sellPrice: 140,
+    edibleStamina: 55,
     edibleHealth: 30,
   },
   wheat: {
@@ -1329,6 +1401,41 @@ export const CRAFT_RECIPES: CraftRecipe[] = [
     ingredients: { wood: 6, stone: 3, gold: 38 },
     outputCount: 1,
   },
+  {
+    id: 'grain_mill',
+    name: 'Artisan Grain Mill',
+    description: 'Grinds Wheat or Corn into crusty Fresh Farmhouse Bread (115g).',
+    ingredients: { wood: 6, stone: 4, gold: 30 },
+    outputCount: 1,
+  },
+  {
+    id: 'juice_press',
+    name: 'Orchard Juice Press',
+    description: 'Presses Apples, Dates, or Berries into Refreshing Fruit Juice (140g).',
+    ingredients: { wood: 5, stone: 3, gold: 35 },
+    outputCount: 1,
+  },
+  {
+    id: 'thorn_hedge',
+    name: 'Prickly Thorn Hedge',
+    description: 'Dense briar wall (10 HP) that slows and damages attacking wildlife.',
+    ingredients: { wood: 4, gold: 12 },
+    outputCount: 1,
+  },
+  {
+    id: 'sonic_repeller',
+    name: 'Sonic Wildlife Repeller',
+    description: 'Ultrasonic beacon that pushes back rabbits & boars within 4.5 tiles!',
+    ingredients: { wood: 4, stone: 5, gold: 55 },
+    outputCount: 1,
+  },
+  {
+    id: 'community_chest',
+    name: 'Community Barn Chest',
+    description: 'Shared chest for storing and exchanging crops & gear with teammates.',
+    ingredients: { wood: 6, stone: 2, gold: 20 },
+    outputCount: 1,
+  },
 ];
 
 export const PLACEABLE_MAX_HP: Record<PlaceableType, number> = {
@@ -1358,6 +1465,11 @@ export const PLACEABLE_MAX_HP: Record<PlaceableType, number> = {
   wooden_bench: 4,
   festive_lantern: 5,
   garden_arch: 5,
+  grain_mill: 5,
+  juice_press: 5,
+  thorn_hedge: 10,
+  sonic_repeller: 6,
+  community_chest: 8,
 };
 
 export const SHOP_CATALOG: { id: ItemId; tab: 'seeds' | 'decor' }[] = [
@@ -1382,6 +1494,11 @@ export const SHOP_CATALOG: { id: ItemId; tab: 'seeds' | 'decor' }[] = [
   { id: 'nasa_station', tab: 'decor' },
   { id: 'greenhouse', tab: 'decor' },
   { id: 'cooking_stove', tab: 'decor' },
+  { id: 'community_chest', tab: 'decor' },
+  { id: 'sonic_repeller', tab: 'decor' },
+  { id: 'thorn_hedge', tab: 'decor' },
+  { id: 'grain_mill', tab: 'decor' },
+  { id: 'juice_press', tab: 'decor' },
   { id: 'ladybug_house', tab: 'decor' },
   { id: 'owl_box', tab: 'decor' },
   { id: 'rain_tank', tab: 'decor' },

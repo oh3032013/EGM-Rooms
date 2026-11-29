@@ -444,7 +444,9 @@ class CozyAudioEngine {
       | 'wheel_tick'
       | 'chest'
       | 'firefly'
-      | 'camera',
+      | 'camera'
+      | 'ringtone'
+      | 'hangup',
     comboLevel = 2
   ): void {
     this.init();
@@ -549,6 +551,20 @@ class CozyAudioEngine {
       this.noiseBurst(0.045, 2400, 0.18, now);
       this.tone(920, 480, 0.04, 'square', 0.08, now);
       this.tone(1174.66, 1480, 0.07, 'sine', 0.12, now + 0.05);
+      return;
+    }
+    if (kind === 'ringtone') {
+      this.tone(783.99, 783.99, 0.09, 'sine', 0.17, now);
+      this.tone(987.77, 987.77, 0.09, 'sine', 0.17, now + 0.09);
+      this.tone(1174.66, 1174.66, 0.13, 'triangle', 0.18, now + 0.18);
+      this.tone(783.99, 783.99, 0.09, 'sine', 0.16, now + 0.42);
+      this.tone(987.77, 987.77, 0.09, 'sine', 0.16, now + 0.51);
+      this.tone(1174.66, 1174.66, 0.14, 'triangle', 0.18, now + 0.6);
+      return;
+    }
+    if (kind === 'hangup') {
+      this.tone(587.33, 440, 0.09, 'sine', 0.14, now);
+      this.tone(392.0, 293.66, 0.12, 'triangle', 0.12, now + 0.08);
       return;
     }
     if (kind === 'combo') {

@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { PackageCheck, TrendingUp, X } from 'lucide-react';
+import { Home, MapPin, PackageCheck, Sparkles, TrendingUp, X } from 'lucide-react';
 import {
   CAT_PRICE,
   CHICKEN_PRICE,
   COW_PRICE,
   CROPS,
   DOG_PRICE,
+  EXPANSION_DEED_COSTS,
+  HOUSE_UPGRADE_COSTS,
   ITEMS,
   MAX_CATS,
   MAX_CHICKENS,
@@ -15,8 +17,17 @@ import {
   SHEEP_PRICE,
   SHOP_CATALOG,
 } from '../game/constants';
-import { getItemLabel, translateSeason, UI_TEXT, type Language } from '../game/i18n';
-import type { CropType, DailyOrder, ItemId, Season, ToolType, ToolUpgrades } from '../game/types';
+import { getFeatureText, getItemLabel, translateSeason, UI_TEXT, type Language } from '../game/i18n';
+import type {
+  CropType,
+  DailyOrder,
+  ExpansionZoneId,
+  ItemId,
+  Season,
+  ToolType,
+  ToolUpgrades,
+  TravelingMerchantDeal,
+} from '../game/types';
 import { CatIcon, ChickenIcon, CoinIcon, CowIcon, DogIcon, ItemIcon, SheepIcon } from './PixelIcons';
 
 interface ShopModalProps {
@@ -32,6 +43,12 @@ interface ShopModalProps {
   hasCat?: boolean;
   marketSurgeCrop?: CropType;
   dailyOrder?: DailyOrder;
+  unlockedExpansions?: ExpansionZoneId[];
+  houseLevel?: 1 | 2 | 3;
+  merchantDeals?: TravelingMerchantDeal[];
+  onBuyMerchantDeal?: (dealIndex: number) => void;
+  onUpgradeHouse?: () => void;
+  onExpandLand?: (zone: ExpansionZoneId) => void;
   onFulfillOrder?: () => void;
   onBuyItem: (id: ItemId, qty: number) => void;
   onSellItem: (id: ItemId, qty: number) => void;
@@ -58,6 +75,12 @@ export function ShopModal({
   hasCat = false,
   marketSurgeCrop,
   dailyOrder,
+  unlockedExpansions = [],
+  houseLevel = 1,
+  merchantDeals = [],
+  onBuyMerchantDeal,
+  onUpgradeHouse,
+  onExpandLand,
   onFulfillOrder,
   onBuyItem,
   onSellItem,
@@ -72,6 +95,7 @@ export function ShopModal({
 }: ShopModalProps) {
   const [tab, setTab] = useState<'seeds' | 'sell' | 'upgrades'>(initialTab);
   const t = UI_TEXT[lang];
+  const fx = getFeatureText(lang);
 
   const sellableItems = (Object.entries(inventory) as [ItemId, number][]).filter(
     ([id, count]) =>
@@ -80,8 +104,8 @@ export function ShopModal({
       Boolean(ITEMS[id]?.sellPrice)
   );
 
-  const seedItems = SHOP_CATALOG.filter((c) => c.tab === 'seeds');
-  const decorItems = SHOP_CATALOG.filter((c) => c.tab === 'decor');
+  const seedItems = SHOP_CATALOG.filter((c) => c.tab === 'seeds' && Boolean(ITEMS[c.id]));
+  const decorItems = SHOP_CATALOG.filter((c) => c.tab === 'decor' && Boolean(ITEMS[c.id]));
 
   const toolRows: { tool: ToolType; name: string; level: number; benefit: string }[] = [
     { tool: 'hoe', name: t.hoeName, level: upgrades.hoeLevel, benefit: t.hoeBenefit },
@@ -211,6 +235,49 @@ export function ShopModal({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto modal-scroll p-4 sm:p-5 space-y-3">
+          {tab === 'seeds' && merchantDeals.length > 0 && onBuyMerchantDeal && (
+            <div
+              data-testid="traveling-merchant-card"
+              className="p-3 rounded-lg bg-[#f3e8ff] border-2 border-[#a855f7] space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 font-bold text-xs sm:text-sm text-[#4c1d95]">
+                  <Sparkles className="w-4 h-4 text-[#9333ea]" />
+                  <span>{fx.merchantHeader}</span>
+                </div>
+                <span className="text-[10px] font-semibold text-[#6b21a8]">{fx.merchantSub}</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {merchantDeals.map((deal, idx) => {
+                  const lbl = getItemLabel(deal.itemId, lang);
+                  return (
+                    <div
+                      key={`${deal.itemId}-${idx}`}
+                      className="flex items-center justify-between gap-2 p-2 rounded bg-[#faf5ff] border border-[#d8b4fe]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ItemIcon id={deal.itemId} className="w-7 h-7 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#2c1e14] truncate">
+                            {lbl.name} <span className="font-mono-tabular">x{deal.qty}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={deal.bought || gold < deal.price}
+                        onClick={() => onBuyMerchantDeal(idx)}
+                        className="wood-button-primary px-2 py-1 rounded text-[11px] font-bold disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {deal.bought ? fx.merchantSoldOut : `${deal.price}g`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {tab === 'seeds' &&
             seedItems.map(({ id }) => {
               const def = ITEMS[id];
@@ -378,6 +445,91 @@ export function ShopModal({
                 );
               })}
 
+              {onUpgradeHouse && (
+                <>
+                  <div className="text-xs font-semibold text-[#5c4028] uppercase tracking-wider pt-2">
+                    {fx.houseUpgradeTitle}
+                  </div>
+                  {(() => {
+                    const isHouseMax = houseLevel >= 3;
+                    const nextLv: 2 | 3 = houseLevel === 1 ? 2 : 3;
+                    const houseCost = HOUSE_UPGRADE_COSTS[nextLv];
+                    return (
+                      <div
+                        data-testid="house-upgrade-card"
+                        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 p-3 rounded-lg bg-[#fef6dc] border border-[#cfa859]"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded bg-[#8c5a32] text-[#fde047] flex items-center justify-center shrink-0">
+                            <Home className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="font-semibold text-sm text-[#2c1e14] flex items-center gap-2">
+                              <span>{fx.houseUpgradeTitle}</span>
+                              <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-[#ebd8b5] text-[#5c4028]">
+                                {fx.houseLevelLabel.replace('{lv}', String(houseLevel))}
+                              </span>
+                            </div>
+                            <div className="text-xs text-[#694d36]">
+                              {houseLevel === 1 ? fx.houseLv2Benefit : fx.houseLv3Benefit}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isHouseMax || gold < houseCost}
+                          onClick={onUpgradeHouse}
+                          className="wood-button-primary px-3.5 py-1.5 rounded text-xs font-semibold disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {isHouseMax ? fx.houseMaxed : `${fx.upgradeHouseBtn} (${houseCost}g)`}
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
+
+              {onExpandLand && (
+                <>
+                  <div className="text-xs font-semibold text-[#5c4028] uppercase tracking-wider pt-2">
+                    {fx.landExpansionTitle}
+                  </div>
+                  {(
+                    [
+                      { zone: 'east' as const, title: fx.landEastName, desc: fx.landEastDesc, cost: EXPANSION_DEED_COSTS.east },
+                      { zone: 'south' as const, title: fx.landSouthName, desc: fx.landSouthDesc, cost: EXPANSION_DEED_COSTS.south },
+                    ]
+                  ).map((exp) => {
+                    const unlocked = unlockedExpansions.includes(exp.zone);
+                    return (
+                      <div
+                        key={exp.zone}
+                        data-testid={`land-expansion-${exp.zone}`}
+                        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4 p-3 rounded-lg bg-[#e6f4ea] border border-[#7bbd8c]"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded bg-[#2f6f4e] text-[#bbf7d0] flex items-center justify-center shrink-0">
+                            <MapPin className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="font-semibold text-sm text-[#2c1e14]">{exp.title}</div>
+                            <div className="text-xs text-[#3f5e48]">{exp.desc}</div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={unlocked || gold < exp.cost}
+                          onClick={() => onExpandLand(exp.zone)}
+                          className="wood-button-primary px-3.5 py-1.5 rounded text-xs font-semibold disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {unlocked ? fx.landUnlockedBadge : `${fx.unlockLandBtn} (${exp.cost}g)`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
               <div className="text-xs font-semibold text-[#5c4028] uppercase tracking-wider pt-2">
                 {t.livestockHeader}
               </div>
@@ -509,6 +661,7 @@ export function ShopModal({
               </div>
               {decorItems.map(({ id }) => {
                 const def = ITEMS[id];
+                if (!def) return null;
                 const label = getItemLabel(id, lang);
                 const price = def.buyPrice ?? 0;
                 const owned = inventory[id] ?? 0;
